@@ -1,0 +1,5 @@
+# Python dependencies for scripts/import-dictionaries.py (Python 3.11+).
+# MDX dictionaries are parsed with readmdict; HTML is parsed with BeautifulSoup/lxml.
+readmdict>=0.1.1
+beautifulsoup4>=4.12.0
+lxml>=5.0.0

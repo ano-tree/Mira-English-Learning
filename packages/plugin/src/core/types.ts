@@ -40,6 +40,8 @@ export interface Example {
   zh: string
 }
 
+export type DictionarySource = "oald" | "merriam"
+
 export interface TranslationResult {
   kind: "translation"
   text: string
@@ -50,7 +52,8 @@ export interface TranslationResult {
   senses: Sense[]
   examples: Example[]
   note?: string
-  provider: "ai"
+  provider: "ai" | "dictionary"
+  source?: DictionarySource
   createdAt: string
 }
 

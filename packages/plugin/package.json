@@ -1,6 +1,6 @@
 {
   "name": "opencode-english-vocab",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -18,7 +18,7 @@
     "build": "vite build",
     "build:watch": "vite build --watch",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/core.test.ts test/bridge.test.ts test/plugin.test.ts"
+    "test": "node --test test/core.test.ts test/dictionary.test.ts test/bridge.test.ts test/plugin.test.ts"
   },
   "dependencies": {
     "@opencode/plugin": "2.5.1"

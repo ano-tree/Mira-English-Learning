@@ -10,6 +10,13 @@
   const CJK = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/
   const LATIN = /[A-Za-z]/
   const WORD_RE = /^[A-Za-z][A-Za-z'’\-]*$/
+  const DICTIONARY_LABELS = { oald: "牛津高阶", merriam: "韦氏高阶" }
+
+  function providerLabel(result) {
+    return result && result.provider === "dictionary"
+      ? DICTIONARY_LABELS[result.source] || "词典"
+      : "AI"
+  }
 
   const CSS = `
 :host { all: initial; }
@@ -635,12 +642,13 @@
     scheduleReposition()
   }
 
-  function appendSavedFooter() {
+  function appendSavedFooter(dictionarySource) {
     const saved = el("div", "ev-saved")
     const temp = document.createElement("span")
     temp.innerHTML = ICONS.check
     saved.appendChild(temp.firstElementChild)
-    saved.appendChild(document.createTextNode("Saved to Vocabulary"))
+    const suffix = dictionarySource ? ` · ${DICTIONARY_LABELS[dictionarySource] || "词典"}` : ""
+    saved.appendChild(document.createTextNode(`Saved to Vocabulary${suffix}`))
     els.result.appendChild(saved)
   }
 
@@ -818,6 +826,10 @@
     const senses = Array.isArray(result.senses) ? result.senses : []
     const examples = Array.isArray(result.examples) ? result.examples : []
     const note = str(result.note)
+    const isDictionary = result.provider === "dictionary"
+    // Dictionary hits already carry POS-grouped definitions; showing the concatenated summary
+    // above them would duplicate the first meaning and eat vertical space in the card.
+    const showSummary = !!translation && !(isDictionary && senses.length > 0)
 
     if (type === "word") {
       if (headword) els.result.appendChild(el("h3", "ev-word", headword))
@@ -825,28 +837,30 @@
       if (phon) els.result.appendChild(phon)
       const rule = el("div", "ev-rule")
       els.result.appendChild(rule)
-      if (translation) els.result.appendChild(el("p", "ev-summary", translation))
+      if (showSummary) els.result.appendChild(el("p", "ev-summary", translation))
       appendSenses(els.result, senses)
     } else {
       const eyebrow = el("div", "ev-eyebrow")
       eyebrow.appendChild(document.createTextNode(type === "phrase" ? "Phrase" : "Translation"))
-      eyebrow.appendChild(el("span", "ev-pill", "AI"))
+      eyebrow.appendChild(el("span", "ev-pill", providerLabel(result)))
       els.result.appendChild(eyebrow)
-      if (translation) els.result.appendChild(el("p", "ev-lead", translation))
+      if (showSummary) els.result.appendChild(el("p", "ev-lead", translation))
       if (senses.length) {
-        const rule = el("div", "ev-rule")
-        els.result.appendChild(rule)
+        if (showSummary) {
+          const rule = el("div", "ev-rule")
+          els.result.appendChild(rule)
+        }
         appendSenses(els.result, senses)
       }
     }
     appendExamples(els.result, examples)
     if (note) {
       const noteEl = el("div", "ev-note")
-      noteEl.appendChild(el("b", "", "语境"))
+      noteEl.appendChild(el("b", "", isDictionary ? "提示" : "语境"))
       noteEl.appendChild(document.createTextNode(note))
       els.result.appendChild(noteEl)
     }
-    appendSavedFooter()
+    appendSavedFooter(isDictionary ? result.source : undefined)
     showResultPanel()
   }
 

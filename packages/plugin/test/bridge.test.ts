@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { startBridge, type BridgeHandle } from "../src/core/bridge.ts"
+import { VERSION } from "../src/core/constants.ts"
 import { VocabService } from "../src/core/service.ts"
 import type { KV } from "../src/core/store.ts"
 
@@ -55,7 +56,7 @@ test("bridge auth, health, CORS and origin rules", async (t) => {
 
   const status = await fetch(`${base}/v1/status`, { headers: { Authorization: `Bearer ${TOKEN}` } })
   assert.equal(status.status, 200)
-  assert.equal(((await status.json()) as { version: string }).version, "0.1.0")
+  assert.equal(((await status.json()) as { version: string }).version, VERSION)
 
   const evil = await fetch(`${base}/v1/status`, {
     headers: { Authorization: `Bearer ${TOKEN}`, Origin: "https://evil.example" },

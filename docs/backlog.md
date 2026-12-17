@@ -5,15 +5,16 @@
 ## BUG-001 / PERF-001：Translation 响应太慢，应该走本地词典
 
 - **提出时间**：2026-12-17（M0 验收后）。
-- **现象**：点击 Translation 后要等 AI 返回（真实模型约 5–30 秒）；用户预期“不是已经接了词典吗，应该很快”。
-- **当前事实**：三本 MDX 词典（牛津高阶英汉双解第 9 版、牛津英语搭配词典第 2 版、韦氏高阶英汉双解）已确认可解析，但**尚未导入**；M0 的 Translation 实际调用 OpenCode 默认模型生成结构化 JSON，所以慢，且卡片标注 `AI`。
-- **目标**：
-  1. 按 `docs/dictionaries.md` 完成 MDX → 本地 SQLite（FTS）导入。
-  2. Translation 改为**本地词典优先**（单词/常见短语毫秒级返回音标、词性释义、例句、搭配、近义/反义），词典未收录的短语/句子/技术词才走 AI；卡片按需标注来源。
-  3. 保持结果卡结构兼容（`headword / phonetic / translation / senses / examples / note`），旧历史仍可展示。
-  4. 热路径不调用 LLM；必要时增加查询缓存。
-- **验收方向**：单词翻译本地 P95 < 300ms；断网时词典词仍可翻译；AI 不可用时单词仍能显示词典结果。
-- **关联**：M2 词典导入提前为 M1 优先项；`docs/spec.md` 中 M0 的“AI 直接生成翻译”将在该需求实现后更新。
+- **状态**：✅ 已在 **v0.2.0** 实现。词典导入脚本 + SQLite 已接入插件，Translation 改为词典优先（实测 OpenCode 桥接 3–49ms；每次查询开关 SQLite 的保守测量 P95 约 2ms，且不再调用 AI）；未收录词/短语/句子仍走 AI 兜底。搭配词典已导入为 `collocations` 表，但当前卡片尚未展示搭配，属于后续功能。
+- **原始现象**：点击 Translation 后要等 AI 返回（真实模型约 5–30 秒）；用户预期“不是已经接了词典吗，应该很快”。
+- **原始事实**：三本 MDX 词典（牛津高阶英汉双解第 9 版、牛津英语搭配词典第 2 版、韦氏高阶英汉双解）已确认可解析，但 v0.1.0 尚未导入；Translation 实际调用 OpenCode 默认模型生成结构化 JSON。
+- **v0.2.0 实现**：
+  1. `scripts/import-dictionaries.py`：MDX → 本地 SQLite（`entries` / `aliases` / `entries_fts` / `collocations`）。
+  2. Translation 顺序：OALD 或韦氏直接词条 → 任一来源别名（inflection）→ 简单词形还原 → 都没有才走 AI；卡片底部标注来源（`牛津高阶` / `韦氏高阶`），未标注时仍为 `AI`。
+  3. 结果结构兼容（`headword / phonetic / translation / senses / examples / note`），旧历史仍可展示。
+  4. 词典命中热路径不调用 LLM；词典文件缺失或出错时自动回退 AI。
+- **验收结果**：真实 OpenCode 运行时（Bun + `node:sqlite`）通过桥接翻译 `evolve / evolving / bound / give up / carry out`：3.4–49.2ms，全部 `provider: "dictionary"`；详见 `docs/verification.md`。
+- **剩余**：短语/句子/技术新词的 AI 兜底仍为秒级；搭配、同反义展示留待后续。
 
 ## UI-001：去掉词义前的小圆点
 

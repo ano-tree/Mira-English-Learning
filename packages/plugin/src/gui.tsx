@@ -47,6 +47,7 @@ const historyTab: PanelTab = {
 }
 
 const TYPE_LABELS: Record<string, string> = { word: "word", phrase: "phrase", sentence: "sentence" }
+const DICTIONARY_LABELS: Record<string, string> = { oald: "牛津高阶", merriam: "韦氏高阶" }
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: "all", label: "All" },
   { id: "word", label: "Words" },
@@ -239,14 +240,17 @@ function Markdown(props: { text: string }): JSX.Element {
 function DetailView(props: { event: VocabEvent; onBack: () => void; onCopy: (text: string, label: string) => void; copied: string }): JSX.Element {
   const result = () => props.event.result ?? {}
   const kind = () => str(result().kind) || props.event.action
+  const isDictionary = () => str(result().provider) === "dictionary"
+  const senseList = () => (Array.isArray(result().senses) ? (result().senses as Array<Record<string, unknown>>) : [])
+  const dictionaryLabel = () => DICTIONARY_LABELS[str(result().source)] ?? ""
   const copyText = () => {
     if (kind() === "translation") {
       const lines: string[] = []
       const headword = str(result().headword)
       if (headword) lines.push(headword)
       const translation = str(result().translation)
-      if (translation) lines.push(translation)
-      const senses = Array.isArray(result().senses) ? (result().senses as Array<Record<string, unknown>>) : []
+      if (translation && !(isDictionary() && senseList().length > 0)) lines.push(translation)
+      const senses = senseList()
       for (const sense of senses) {
         const defs = Array.isArray(sense.definitions) ? (sense.definitions as unknown[]).map(str).filter(Boolean) : []
         if (defs.length) lines.push(`${str(sense.partOfSpeech) || "释义"} ${defs.join("；")}`)
@@ -273,6 +277,9 @@ function DetailView(props: { event: VocabEvent; onBack: () => void; onCopy: (tex
       <div class="evp-detail-meta">
         <span class="evp-badge">{TYPE_LABELS[props.event.type] ?? props.event.type}</span>
         <span class="evp-meta-pill">{props.event.action}</span>
+        <Show when={isDictionary() && dictionaryLabel()}>
+          <span class="evp-meta-pill">{dictionaryLabel()}</span>
+        </Show>
         <span class="evp-meta-pill">{dayLabel(props.event.createdAt)} {clock(props.event.createdAt)}</span>
       </div>
 
@@ -287,12 +294,12 @@ function DetailView(props: { event: VocabEvent; onBack: () => void; onCopy: (tex
             </Show>
           </div>
         </Show>
-        <Show when={str(result().translation)}>
+        <Show when={str(result().translation) && !(isDictionary() && senseList().length > 0)}>
           <p class="evp-translation">{str(result().translation)}</p>
         </Show>
-        <Show when={Array.isArray(result().senses) && (result().senses as unknown[]).length > 0}>
+        <Show when={senseList().length > 0}>
           <div class="evp-divider" />
-          <For each={result().senses as Array<Record<string, unknown>>}>
+          <For each={senseList()}>
             {(sense) => (
               <div class="evp-sense">
                 <span class="evp-pos">{str(sense.partOfSpeech) || "释义"}</span>

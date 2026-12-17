@@ -109,11 +109,66 @@ RPC CHECK PASSED (readonly: skipped live write/event check)
 | `04-explain.png` | Explain Markdown 卡片 |
 | `05-ask.png` | Ask AI 追问卡片 |
 | `06-error.png` | 错误 token 错误卡 |
-| `10-real-translation.png` | **真实模型**翻译 `bound` |
+| `10-real-translation.png` | **真实 OpenCode 插件 + 本地词典** 翻译 `bound`（v0.2.0 更新） |
 | `11-real-explain.png` | **真实模型** Explain |
 | `12-real-ask.png` | **真实模型** Ask 追问 |
 | `20-gui-history.png` | GUI harness 历史列表（浅色） |
 | `21-gui-detail-ask.png` | GUI Ask 详情 |
-| `22-gui-detail-translation.png` | GUI 翻译详情 |
+| `22-gui-detail-translation.png` | GUI 翻译详情（词典来源 pill，v0.2.0 更新） |
 | `23-gui-connect.png` | GUI 连接信息（token 默认隐藏） |
 | `24-gui-dark.png` | GUI 暗色主题 |
+
+## 6. v0.2.0 追加验收：本地词典导入 + 词典优先翻译
+
+环境不变（Windows、OpenCode Desktop 2.5.1 / Bun 1.4.4、Node 26、Edge 159）。对应 [docs/backlog.md](backlog.md) 的 BUG-001 / PERF-001，实现说明见 [docs/dictionaries.md](dictionaries.md)。
+
+### 导入结果（全量）
+
+| 来源 | MDX items | 词条 | 别名 | 耗时 |
+|---|---:|---:|---:|---:|
+| OALD9 | 238,766 | 52,388 | 175,146 | 179.9s |
+| 韦氏高阶 | 93,607 | 47,113 | 38,949 | 129.1s |
+| 搭配（汉英反查） | 191,496 | — | 220,423 对搭配 | 2.8s |
+
+输出 `data/dictionaries/dictionary.sqlite`：**90.9 MB**，99,501 个词条、214,095 个别名、220,423 条搭配（`data/` git 忽略，未上传）。导入在插件运行期间完成并原子替换数据库成功（词典查询每次开/关只读连接，不持有文件锁）。
+
+### 实测结果
+
+| 检查 | 命令 / 方式 | 结果 |
+|---|---|---|
+| 单元/集成测试 | `npm test`（`packages/plugin`） | **18 / 18 通过**（新增词典 fixture 3 项 + Service 词典优先/回退 2 项） |
+| 类型检查 / GUI 构建 | `npx tsc --noEmit` / `npx vite build` | 通过；`gui-experimental.cjs` 30.75 kB |
+| 直接查询基准 | `Dictionary.lookup` 2,000 次混合查询（含 miss、开关连接） | **P50 1.005ms / P95 1.804ms / max 3.169ms** |
+| 真实 OpenCode 桥接（词典命中） | `node dictionary-check.mjs` | `evolve` 51.7ms（冷启动首次）、`evolving` 7.6ms、`bound` 4.2ms、`give up` 3.8ms、`carry out` 9.1ms；全部 `provider: "dictionary"` |
+| 真实 OpenCode 桥接（词典未命中回退 AI） | `POST /v1/translate {text:"idempotent"}` | HTTP 200，`provider: "ai"`，11.8s（对比词典 3–52ms） |
+| 真实扩展端到端 | `node run-real.mjs` | 划词 `bound` → 词典卡片 **665ms**（含 UI/扩展/桥接）；Explain 11.1s、Ask 2.9s 真实 AI；`Saved to Vocabulary · 牛津高阶`；历史 bound ×12 |
+| Mock 扩展 E2E | `node run.mjs` | 10 项原有检查全部通过（AI/mock 路径未回归） |
+| GUI harness | `node gui-check.mjs` | 9 组全部通过；词典详情显示来源 pill、隐藏重复摘要 |
+| 严格 CSP | `node csp-check.mjs` | 通过（本次未改扩展网络/安全逻辑） |
+| 热重载与运行期替换 | 真实 OpenCode 2.5.1 | 新版本接管旧版共享桥接（37821），health/status 返回 `0.2.0`；重新导入数据库时插件无需重启，后续查询立即读取新库；无 `failed to load plugin` |
+
+典型结果：
+
+```text
+evolve    → oald    v.   （使）逐渐形成，逐步发展，逐渐演变 | 进化；演化                      3 examples
+evolving  → oald    → alias to evolve，note: 已按原形 evolve 查询。                         7.6ms
+bound     → oald    adj./v./n.  UK /baʊnd/ US /baʊnd/；一定会；很可能会；受…约束…           4.2ms
+give up   → oald    phr. v. 投降；认输；放弃；3 examples                                    3.8ms
+carry out → merriam phr. v. 实施；完成；兑现（诺言）；实施（计划）；3 examples             9.1ms
+```
+
+### 新增边界验证
+
+- 多链接别名保留第一个目标（`carry out` 不再错误链到 `carry-out` 外卖）；真实词条优先于另一来源的跳转（`implementation`/`latency` 取韦氏直接词条，而不是 OALD 重定向到 `implement`/`latent`）。
+- Merriam run-on 派生词（`implementation`、`latency`）没有正式定义，取最短中文例句译文作为简明中文释义，并从 `.pron_w` 读取音标。
+- 词典缺失/损坏/查询抛错 → 仍走 AI（单测 + 插件启动测试使用不存在的 `dictionaryPath` 验证日志警告与回退）。
+- `evolve` 的英美音标修正为 `/iˈvɒlv/`、`/iˈvɑːlv/`，`bound` 为 `/baʊnd/`（此前错误取到了 `bounded` 的发音，已加测试/基准校验）。
+
+### 仍未验证 / 已知限制（v0.2.0）
+
+- 搭配（`collocations` 表）与韦氏同反义尚未在卡片/详情展示。
+- 词典未命中（如 `idempotent`）的 Translation 仍为 AI 非流式，约 10–20 秒；短语/句子同理。
+- 真实 AI 兜底只在 OpenCode 桥接用 `idempotent` 验证一次（11.8s）；AI 服务不可用、错误重试等仍沿用既有单测/错误卡覆盖。
+- Chrome 实机加载仍未自动化验证；Edge 已验证。
+- 结果卡词义前的列表圆点（UI-001）按用户要求留待后续版本。
+- 公共仓库历史中旧的 v0.1.0 截图/计数描述保留为当时验收记录；以本节 v0.2.0 结果为准。

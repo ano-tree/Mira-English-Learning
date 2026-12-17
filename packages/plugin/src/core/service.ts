@@ -1,4 +1,5 @@
 import { DEFAULT_GOAL, VERSION } from "./constants.ts"
+import type { DictionaryHit, DictionaryLookup } from "./dictionary.ts"
 import {
   buildAskPrompt,
   buildExplainPrompt,
@@ -50,6 +51,7 @@ export class ServiceError extends Error {
 export interface ServiceDeps {
   kv: KV
   generate: GenerateText
+  dictionary?: DictionaryLookup
   now?: () => Date
   newId?: () => string
 }
@@ -63,6 +65,7 @@ function validType(value: unknown): TextType | undefined {
 export class VocabService {
   readonly store: VocabStore
   private readonly generate: GenerateText
+  private readonly dictionary?: DictionaryLookup
   private readonly now: () => Date
   private readonly newId: () => string
   private readonly listeners = new Set<ChangeListener>()
@@ -70,6 +73,7 @@ export class VocabService {
   constructor(deps: ServiceDeps) {
     this.store = new VocabStore(deps.kv)
     this.generate = deps.generate
+    this.dictionary = deps.dictionary
     this.now = deps.now ?? (() => new Date())
     this.newId = deps.newId ?? (() => crypto.randomUUID())
   }
@@ -142,11 +146,61 @@ export class VocabService {
     return raw
   }
 
+  private dictionaryResult(hit: DictionaryHit, text: string, type: TextType, createdAt: string): TranslationResult {
+    const summary = (hit.senses[0]?.definitions ?? []).slice(0, 3).join("；")
+    const result: TranslationResult = {
+      kind: "translation",
+      text,
+      type,
+      headword: hit.headword,
+      translation: summary || hit.headword,
+      senses: hit.senses,
+      examples: hit.examples.slice(0, 3),
+      provider: "dictionary",
+      source: hit.source,
+      createdAt,
+    }
+    if (hit.phonetic) result.phonetic = hit.phonetic
+    if (hit.match !== "exact") result.note = `已按原形 ${hit.headword} 查询。`
+    return result
+  }
+
   async translate(input: ActionInput): Promise<{ event: TranslateEvent; result: TranslationResult }> {
     const { text, type, prompt } = this.normalizeInput(input)
+    const createdAt = this.now().toISOString()
+
+    // Dictionary-first hot path: local SQLite lookup, no LLM call. Sentences are never in a
+    // dictionary, and dictionary errors fall through to the existing AI path.
+    if (this.dictionary && (type === "word" || type === "phrase")) {
+      let hit: DictionaryHit | undefined
+      try {
+        hit = this.dictionary.lookup(text, type)
+      } catch {
+        hit = undefined
+      }
+      if (hit) {
+        const result = this.dictionaryResult(hit, text, type, createdAt)
+        const event: TranslateEvent = {
+          id: this.newId(),
+          text,
+          normalized: normalizeText(text),
+          type,
+          action: "translate",
+          result,
+          createdAt,
+        }
+        const context = cleanContext(input.context)
+        const source = cleanSource(input.source)
+        if (context) event.context = context
+        if (source) event.source = source
+        await this.store.appendEvent(event)
+        this.emit("translate")
+        return { event, result }
+      }
+    }
+
     prompt.goal = await this.goal()
     const raw = await this.askModel(buildTranslatePrompt(prompt))
-    const createdAt = this.now().toISOString()
     const result = parseTranslation(raw, { text, type, createdAt })
     const event: TranslateEvent = {
       id: this.newId(),

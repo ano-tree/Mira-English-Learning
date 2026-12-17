@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto"
+import { resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { startBridge, type BridgeHandle } from "./core/bridge.ts"
 import { BRIDGE_NAME, DEFAULT_BRIDGE_PORT, PLUGIN_ID, VERSION } from "./core/constants.ts"
+import { Dictionary, DEFAULT_DICTIONARY_PATH } from "./core/dictionary.ts"
 import { VocabService, type GenerateText } from "./core/service.ts"
 import type { KV } from "./core/store.ts"
 import { EnglishVocab } from "./rpc.ts"
@@ -16,6 +18,11 @@ interface SharedBridge {
   // Every plugin instance (one per OpenCode location) registers its own RPC emitter here, so a
   // request handled by the shared bridge notifies panels in every location.
   listeners: Set<(reason: string) => void>
+  // Closes the bridge owner's dictionary handle when the last instance releases the bridge.
+  onClose?: () => void
+  // Build version that owns the current bridge; older hot-reloaded builds are replaced.
+  version?: string
+  replacing?: Promise<void>
 }
 
 function log(level: "debug" | "info" | "warn" | "error", message: string, data?: Record<string, unknown>): void {
@@ -47,7 +54,50 @@ export default Plugin.define({
       }
     }
 
-    const service = new VocabService({ kv, generate })
+    // Plugins are loaded once per OpenCode location, all inside the same server process and sharing
+    // plugin storage. Keep one local HTTP bridge for the whole process and reference-count it.
+    // Only the bridge owner opens / queries the dictionary database.
+    const registry = globalThis as unknown as Record<symbol, SharedBridge | undefined>
+    let shared = registry[BRIDGE_REGISTRY]
+
+    // If another instance is currently replacing an older bridge, wait for it first.
+    while (shared && shared.version !== VERSION && shared.replacing) {
+      await shared.replacing.catch(() => undefined)
+      shared = registry[BRIDGE_REGISTRY]
+    }
+
+    let takeover = false
+    let releaseTakeover: (() => void) | undefined
+    if (shared && shared.version !== VERSION) {
+      // The bridge was started by an older build (possibly one that is no longer being reloaded).
+      // Take it over: this instance becomes the owner of a fresh bridge for the current code.
+      takeover = true
+      shared.replacing = new Promise<void>((resolveReady) => {
+        releaseTakeover = resolveReady
+      })
+    }
+    const ownsBridge = !shared || takeover
+
+    let dictionary: Dictionary | undefined
+    if (ownsBridge) {
+      const dictionaryPath =
+        typeof options.dictionaryPath === "string" && options.dictionaryPath.trim()
+          ? resolve(options.dictionaryPath.trim())
+          : DEFAULT_DICTIONARY_PATH
+      try {
+        dictionary = new Dictionary(dictionaryPath)
+        const stats = dictionary.stats()
+        log("info", "dictionary loaded", { path: dictionaryPath, ...stats })
+      } catch (error) {
+        dictionary = undefined
+        log("warn", "dictionary not available; falling back to AI for Translation", {
+          path: dictionaryPath,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+
+    const service = new VocabService({ kv, generate, dictionary })
 
     // Keep the initial profile ready without blocking plugin startup on storage errors.
     try {
@@ -80,18 +130,24 @@ export default Plugin.define({
     const preferredPort =
       Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : DEFAULT_BRIDGE_PORT
 
-    // Plugins are loaded once per OpenCode location, all inside the same server process and sharing
-    // plugin storage. Keep one local HTTP bridge for the whole process and reference-count it.
-    const registry = globalThis as unknown as Record<symbol, SharedBridge | undefined>
-    let shared = registry[BRIDGE_REGISTRY]
     let bridge: BridgeHandle
-    if (shared) {
+    if (shared && !takeover) {
       shared.refs += 1
       bridge = shared.handle
       token = shared.token
       log("info", "reusing shared bridge", { bridge: bridge.url, refs: shared.refs, storage: ctx.location?.directory })
     } else {
+      const stale = takeover ? shared : undefined
       try {
+        if (stale) {
+          log("info", "replacing stale shared bridge", { version: stale.version ?? "unknown", bridge: stale.handle.url })
+          await stale.handle.close().catch(() => undefined)
+          try {
+            stale.onClose?.()
+          } catch {
+            // ignore cleanup errors from the old bridge owner
+          }
+        }
         bridge = await startBridge({
           service,
           token,
@@ -99,12 +155,40 @@ export default Plugin.define({
           logger: (level, message, data) => log(level, message, data),
         })
       } catch (error) {
+        dictionary?.close()
+        if (stale) {
+          if (registry[BRIDGE_REGISTRY] === stale) delete registry[BRIDGE_REGISTRY]
+          stale.replacing = undefined
+          releaseTakeover?.()
+        }
         log("error", "bridge failed to start", { error: error instanceof Error ? error.message : String(error) })
         throw error
       }
-      shared = { handle: bridge, token, refs: 1, listeners: new Set() }
-      registry[BRIDGE_REGISTRY] = shared
-      log("info", "plugin ready", { bridge: bridge.url, storage: ctx.location?.directory })
+
+      if (stale) {
+        // Mutate the shared record in place so other instances' cleanup/notify references stay valid.
+        stale.handle = bridge
+        stale.token = token
+        stale.version = VERSION
+        stale.refs += 1
+        stale.onClose = () => dictionary?.close()
+        if (!stale.listeners) stale.listeners = new Set()
+        stale.replacing = undefined
+        shared = stale
+        releaseTakeover?.()
+        log("info", "took over shared bridge", { bridge: bridge.url, version: VERSION })
+      } else {
+        shared = {
+          handle: bridge,
+          token,
+          refs: 1,
+          listeners: new Set(),
+          onClose: () => dictionary?.close(),
+          version: VERSION,
+        }
+        registry[BRIDGE_REGISTRY] = shared
+        log("info", "plugin ready", { bridge: bridge.url, storage: ctx.location?.directory })
+      }
     }
 
     let rpcRegistration:
@@ -119,9 +203,9 @@ export default Plugin.define({
           const status = await service.status()
           return {
             version: status.version,
-            bridgeUrl: bridge.url,
-            bridgePort: bridge.port,
-            token,
+            bridgeUrl: shared!.handle.url,
+            bridgePort: shared!.handle.port,
+            token: shared!.token,
             eventCount: status.eventCount,
             goal: status.goal,
           }
@@ -142,15 +226,20 @@ export default Plugin.define({
         },
       })
     } catch (error) {
-      await bridge.close().catch(() => undefined)
+      const current = registry[BRIDGE_REGISTRY]
+      if (current === shared) {
+        current.refs -= 1
+        if (current.refs <= 0) {
+          delete registry[BRIDGE_REGISTRY]
+          await shared.handle.close().catch(() => undefined)
+          shared.onClose?.()
+        }
+      }
       log("error", "rpc registration failed", { error: error instanceof Error ? error.message : String(error) })
       throw error
     }
 
     const sharedBridge = shared
-    // Hot reload can reuse a bridge record created by an older build of this plugin; tolerate
-    // records that predate a field instead of failing the whole plugin setup.
-    if (!sharedBridge.listeners) sharedBridge.listeners = new Set()
     const notify = (reason: string) => {
       void rpcRegistration?.events.emit("historyChanged", { reason }).catch((error) => {
         log("warn", "could not emit historyChanged", { error: error instanceof Error ? error.message : String(error) })
@@ -171,14 +260,15 @@ export default Plugin.define({
 
     return async () => {
       unsubscribe()
-      sharedBridge.listeners.delete(notify)
+      sharedBridge.listeners?.delete(notify)
       await rpcRegistration?.dispose().catch(() => undefined)
       const current = registry[BRIDGE_REGISTRY]
-      if (current === shared) {
+      if (current === sharedBridge) {
         current.refs -= 1
         if (current.refs <= 0) {
           delete registry[BRIDGE_REGISTRY]
-          await bridge.close().catch(() => undefined)
+          await current.handle.close().catch(() => undefined)
+          current.onClose?.()
         }
       }
     }

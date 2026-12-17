@@ -14,7 +14,7 @@ const rpc = client.rpc(EnglishVocab)
 
 const status = await rpc.status({})
 console.log("RPC status:", JSON.stringify({ version: status.version, bridgeUrl: status.bridgeUrl, bridgePort: status.bridgePort, eventCount: status.eventCount, tokenLength: status.token?.length }))
-assert.equal(status.version, "0.1.0")
+assert.equal(status.version, "0.2.0")
 assert.match(status.bridgeUrl, /^http:\/\/127\.0\.0\.1:37821$/)
 assert.ok(status.token.length >= 16)
 assert.ok(status.goal.length > 0)

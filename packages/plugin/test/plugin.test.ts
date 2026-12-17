@@ -20,7 +20,12 @@ test("server plugin wires storage, bridge, RPC and cleanup", async (t) => {
   const prompts: string[] = []
 
   const ctx = {
-    options: { bridgePort: 0, bridgeToken: TOKEN },
+    options: {
+      bridgePort: 0,
+      bridgeToken: TOKEN,
+      // Keep this test deterministic: missing dictionary -> existing AI fallback path.
+      dictionaryPath: "C:\\__opencode_english_vocab_no_such_dict__\\dictionary.sqlite",
+    },
     location: { directory: "D:\\workspace\\english-vocab" },
     storage: {
       get: async (key: string) => storage.get(key),

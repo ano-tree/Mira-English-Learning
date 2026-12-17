@@ -4,18 +4,18 @@
 
 这是一个适合“边读英文资料边积累”的个人英语学习插件：网页划词只是入口，历史是数据底座，后续会基于真实遇到的词和你的学习目标生成每日记忆卡。
 
-**当前版本：M0（v0.1.0）** · [MIT License](LICENSE)
+**当前版本：v0.2.0（M0 + 本地词典优先翻译）** · [MIT License](LICENSE)
 
 - 规格与验收契约：[docs/spec.md](docs/spec.md)
 - 验收记录与已知限制：[docs/verification.md](docs/verification.md)
 - 待办与后续需求：[docs/backlog.md](docs/backlog.md)
-- 词典（M2）导入方案：[docs/dictionaries.md](docs/dictionaries.md)
+- 本地词典导入与实现：[docs/dictionaries.md](docs/dictionaries.md)
 
 ## 功能
 
 - **浏览器划词**：在 http/https 网页按住左键拖选英文（或双击选词），松开后弹出操作条。纯中文、空选区、超长文本（>600 字符）、输入框内选择不会触发。
 - **Copy**：复制到剪贴板，不联网、不写历史。
-- **Translation**：词头、英/美音标、按词性分组的释义、带中文翻译的词典风格例句、语境提示；短语/句子显示译文。当前由 AI 直接生成（见“已知限制”）。
+- **Translation（词典优先）**：单词与常见短语先查本地 SQLite 词典（牛津高阶为主、韦氏为辅），毫秒级返回词头、英/美音标、按词性分组的中文释义、带中文翻译的例句；卡片底部标注来源（`牛津高阶` / `韦氏高阶`）。未收录的词、短语和句子才调用 AI（标注 `AI`）。
 - **Explain**：结合所在句、所在段落一键讲解单词/短语/句子；Markdown 展示。
 - **Ask AI**：卡片底部输入追问，同一卡片内可连续追问。
 - **选区高亮**：卡片打开期间用半透明蓝色覆盖层保持选区高亮；点击卡片、原生选区收起后仍可见。
@@ -27,7 +27,7 @@
 
 ![浏览器划词操作条与悬停态](docs/screenshots/01-toolbar-hover.png)
 
-![真实模型生成的 Translation 结果卡](docs/screenshots/10-real-translation.png)
+![本地词典驱动的 Translation 结果卡](docs/screenshots/10-real-translation.png)
 
 ![Ask AI 卡片](docs/screenshots/05-ask.png)
 
@@ -82,10 +82,28 @@ Windows 路径示例：`"D:/path/to/opencode-english-vocab/packages/plugin"`。
 
 ```bash
 curl http://127.0.0.1:37821/v1/health
-# {"ok":true,"name":"english-vocab-bridge","version":"0.1.0","port":37821}
+# {"ok":true,"name":"english-vocab-bridge","version":"0.2.0","port":37821}
 ```
 
-### 2. 浏览器扩展
+### 2. 本地词典（可选，但强烈推荐）
+
+没有词典数据库时 Translation 会自动回退到 AI；导入本地词典后，单词和常见短语直接查表，不再等待模型。词典仅供个人本地使用，不随仓库分发。
+
+```bash
+pip install -r scripts/requirements.txt
+python scripts/import-dictionaries.py \
+  --oald "/path/to/oald9_en-zh.mdx" \
+  --merriam "/path/to/merriam-learners_en-zh.mdx" \
+  --collocations "/path/to/collocations_zh-reverse.mdx"
+# 默认输出 data/dictionaries/dictionary.sqlite（git 忽略）
+```
+
+- 插件默认读取仓库下的 `data/dictionaries/dictionary.sqlite`；可用插件 options 的 `dictionaryPath` 指定其它路径。
+- 全量导入约 5 分钟，约 91 MB，包含 OALD 52,388 词条 + 175,146 别名、韦氏 47,113 词条 + 38,949 别名、搭配 220,423 对。
+- 词典文件可在插件运行期间重新导入/替换，下一次查询即生效，无需重启 OpenCode。
+- 更多细节（解析规则、表结构、查询顺序、实测延迟）见 [docs/dictionaries.md](docs/dictionaries.md)。
+
+### 3. 浏览器扩展
 
 扩展源码在 `packages/extension/`，纯 JS 无需构建，直接用“加载已解压的扩展程序”加载：
 
@@ -114,12 +132,12 @@ curl http://127.0.0.1:37821/v1/health
 .
 ├─ packages/
 │  ├─ plugin/                 # OpenCode 插件（server + GUI）
-│  │  ├─ src/index.ts         # server 入口：storage、AI 适配、单例桥接、RPC、清理
+│  │  ├─ src/index.ts         # server 入口：storage、AI 适配、单例桥接、热重载接管、RPC、清理
 │  │  ├─ src/rpc.ts           # RPC 契约（status / historyList / historyGet / setGoal / historyChanged）
 │  │  ├─ src/gui.tsx          # Vocabulary 面板、连接信息、命令与侧边栏菜单项
-│  │  ├─ src/core/            # types / constants / text / store / prompts / service / bridge
+│  │  ├─ src/core/            # types / constants / text / store / prompts / service / bridge / dictionary
 │  │  ├─ dist/gui-experimental.cjs
-│  │  ├─ test/                # node:test 单元与集成测试、GUI harness
+│  │  ├─ test/                # node:test 单元与集成测试（含词典 fixture）、GUI harness
 │  │  └─ vite.config.ts
 │  └─ extension/              # Chrome / Edge MV3 扩展（无需构建）
 │     ├─ manifest.json
@@ -127,9 +145,12 @@ curl http://127.0.0.1:37821/v1/health
 │     ├─ background.js        # 桥接发现、配对配置、带 token 的请求
 │     ├─ options.html/css/js  # 配对与连接测试页面
 │     └─ icons/
-├─ scripts/make-icons.py      # 生成扩展 PNG 图标
-├─ docs/                      # 规格、验收、待办、词典方案、截图
-└─ tools/e2e/                 # Playwright 端到端、真实模型、RPC、GUI harness、CSP 检查
+├─ scripts/
+│  ├─ import-dictionaries.py  # MDX → SQLite 导入（OALD / 韦氏 / 搭配）
+│  ├─ requirements.txt        # 导入脚本 Python 依赖
+│  └─ make-icons.py           # 生成扩展 PNG 图标
+├─ docs/                      # 规格、验收、待办、词典实现、截图
+└─ tools/e2e/                 # Playwright 端到端、真实模型、词典桥接、RPC、GUI harness、CSP 检查
 ```
 
 ## 数据与安全
@@ -137,8 +158,8 @@ curl http://127.0.0.1:37821/v1/health
 - 持久化在 OpenCode 插件 storage：`profile`（学习目标，首次启动写入默认目标）、`settings`（bridgeToken）、`history/events`（最多 2000 条，超出丢弃最旧）。
 - 每次成功的 `translate` / `explain` / `ask` 记录一条事件；写入在服务内串行化。损坏的历史 JSON 会先备份到 `history/events/corrupt/<时间戳>` 再按空历史处理。
 - 桥接只监听 `127.0.0.1`；除 `GET /v1/health` 外均需要 `Authorization: Bearer <token>`；带 `Origin` 的请求只允许 `chrome-extension://` / `edge-extension://` / `moz-extension://`，其它来源返回 403。
-- 页面上下文只在点击 Translation / Explain / Ask AI 时发送给 OpenCode 配置的模型；Copy 不联网、不写历史。
-- 词典原始文件仅供个人本地使用，不随仓库分发；`data/` 已加入 `.gitignore`。
+- 页面上下文只在走 AI 的请求（词典未命中的 Translation、Explain、Ask AI）中发送给 OpenCode 配置的模型；词典命中的 Translation 与 Copy 不调用 AI。Copy 不联网、不写历史。
+- 词典原始文件与生成的 SQLite 仅供个人本地使用，不随仓库分发；`data/` 已加入 `.gitignore`。词典查询每次打开只读连接并立即关闭，方便运行期间重新导入词典。
 
 ## 测试
 
@@ -153,31 +174,41 @@ npx vite build
 cd ../../tools/e2e
 node rpc-check.mjs --readonly
 
-# 3) 扩展 UI 端到端（Edge + mock 桥，不调用真实 AI、不污染真实历史）
+# 3) 真实桥接的词典优先 Translation 检查（需要已导入词典；毫秒级、不调用 AI）
+node dictionary-check.mjs
+
+# 4) 扩展 UI 端到端（Edge + mock 桥，不调用真实 AI、不污染真实历史）
 node run.mjs
 
-# 4) GUI 面板 harness（Edge headless）
+# 5) GUI 面板 harness（Edge headless）
 node gui-check.mjs
 
-# 5) 严格 CSP 页面下的卡片样式与高亮
+# 6) 严格 CSP 页面下的卡片样式与高亮
 node csp-check.mjs
 
-# 6) 真实插件 + 真实 AI 模型端到端（会新增历史记录）
+# 7) 真实插件 + 扩展端到端（Translation 走词典，Explain/Ask 走真实模型，会新增历史）
 node run-real.mjs
+```
+
+词典导入与验证（需要本地 MDX 文件，见上文“本地词典”）：
+
+```bash
+python scripts/import-dictionaries.py --oald <oald.mdx> --merriam <merriam.mdx> --collocations <collocations.mdx>
 ```
 
 `tools/e2e/` 依赖 `playwright-core`，默认使用本机安装的 Microsoft Edge（`C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`，如路径不同请改脚本中的 `executablePath`），不下载浏览器。浏览器自动化加载扩展使用 Edge，因为 Chrome 137+ 品牌版已禁用 `--load-extension` 命令行开关；Chrome 用户请按上文手动加载。`run.mjs` 的 mock 桥使用 37835 端口，避免与真实插件冲突。
 
 ## 已知限制与路线图
 
-- **M0 的 Translation 由 AI 直接生成**（卡片标注 `AI`），不是牛津/韦氏数据，因此单次请求通常需要数秒到二十秒；本地词典导入与“词典优先”已记录在 [docs/backlog.md](docs/backlog.md)（BUG-001 / PERF-001）。
-- 结果卡词义前的列表圆点样式调整已记录在 [docs/backlog.md](docs/backlog.md)（UI-001）。
-- AI 请求非流式；扩展有加载动画与 95 秒超时。Ask AI 在卡片内可连续追问，但历史里每次问答是独立事件。
-- OpenCode GUI 插件 API 仍为实验性，升级 OpenCode 后需要重新 `tsc`、构建并运行 GUI 检查。
+- **词典优先 Translation 已实现（v0.2.0）**：OALD / 韦氏收录的单词与常见短语为本地查询（OpenCode 桥接实测 3–49ms），不再等待模型；未收录的词、短语、句子仍由 AI 生成（标注 `AI`，通常数秒到二十秒），AI 请求非流式。
+- 词典源为学习型双语词典，覆盖日常与通用词汇；软件/AI 新词（如 `idempotent`）未收录时回退 AI。`collocations` 表已导入但卡片暂未展示搭配；韦氏同反义尚未展示。
+- 词典**不含**牛津/韦氏原文件与生成数据库；使用者需自行合法获取并本地导入，否则自动回退 AI。
+- 结果卡词义前的列表圆点样式调整仍记录在 [docs/backlog.md](docs/backlog.md)（UI-001）。
+- Ask AI 在卡片内可连续追问，但历史里每次问答是独立事件。OpenCode GUI 插件 API 仍为实验性，升级 OpenCode 后需要重新 `tsc`、构建并运行 GUI 检查。
 - 暂未实现：PDF 划词、每日 10 张记忆卡与复习算法、学习目标设置界面、发音播放、清空历史。
-- 跨位置 RPC 事件投递不稳定，Vocabulary 面板用 5 秒轮询与窗口聚焦刷新保证最终一致。
+- 跨位置 RPC 事件投递不稳定（面板另有 5 秒轮询兜底）；插件会按位置加载并在服务进程内共享一个桥接，新版本加载时会接管旧版本的桥接。
 
-后续顺序：本地词典导入 + 词典优先翻译（顺带去掉词义圆点）→ 学习目标/清空历史设置 → Explanation 流式输出 → 每日 10 张记忆卡 → PDF 采集适配器。
+后续顺序：去掉词义圆点（UI-001）→ 学习目标/清空历史设置 + 配对方便化 → Explanation 流式输出与搭配/同反义展示 → 每日 10 张记忆卡 → PDF 采集适配器。
 
 ## License
 

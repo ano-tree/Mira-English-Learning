@@ -53,7 +53,7 @@ const rpc = {
   status: async () => {
     statusCalls += 1
     return {
-      version: "0.1.0",
+      version: "0.2.0",
       bridgeUrl: "http://127.0.0.1:37821",
       bridgePort: 37821,
       token: "ev_demo_token_0123456789abcdef",

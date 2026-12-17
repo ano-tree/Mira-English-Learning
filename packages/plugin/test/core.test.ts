@@ -191,6 +191,128 @@ test("corrupt history payload does not crash and is backed up", async () => {
   assert.deepEqual(await service.historyList({}), { items: [], total: 0 })
 })
 
+test("translate is dictionary-first: local hits never call the AI", async () => {
+  const lookups: string[] = []
+  let aiCalls = 0
+  const dictionary = {
+    lookup(text: string) {
+      lookups.push(text)
+      if (text.toLowerCase() === "evolve") {
+        return {
+          source: "oald" as const,
+          headword: "evolve",
+          phonetic: { uk: "/iˈvɒlv/", us: "/iˈvɑːlv/" },
+          senses: [
+            { partOfSpeech: "v.", definitions: ["（使）逐渐形成，逐步发展", "进化；演变", "第三个义项", "第四个义项"] },
+            { partOfSpeech: "n.", definitions: ["不应出现在第一组"] },
+          ],
+          examples: [
+            { en: "Example one.", zh: "例句一。" },
+            { en: "Example two.", zh: "例句二。" },
+            { en: "Example three.", zh: "例句三。" },
+            { en: "Example four.", zh: "例句四。" },
+          ],
+          match: "exact" as const,
+        }
+      }
+      if (text.toLowerCase() === "give up") {
+        return {
+          source: "merriam" as const,
+          headword: "give up",
+          senses: [{ partOfSpeech: "phr. v.", definitions: ["投降；认输；放弃"] }],
+          examples: [],
+          match: "exact" as const,
+        }
+      }
+      return undefined
+    },
+  }
+  const service = new VocabService({
+    kv: new MemoryKV(),
+    generate: async () => {
+      aiCalls += 1
+      return TRANSLATION_JSON
+    },
+    dictionary,
+    now: () => new Date(Date.UTC(2026, 11, 17, 9, 0, 0)),
+    newId: () => "dict-event",
+  })
+
+  const evolve = await service.translate({
+    text: "evolve",
+    context: { sentence: "Languages evolve over time." },
+    source: { title: "Demo", url: "https://example.com/demo" },
+  })
+  assert.equal(aiCalls, 0, "dictionary hit must not call the AI")
+  assert.equal(evolve.result.provider, "dictionary")
+  assert.equal(evolve.result.source, "oald")
+  assert.equal(evolve.result.headword, "evolve")
+  assert.deepEqual(evolve.result.phonetic, { uk: "/iˈvɒlv/", us: "/iˈvɑːlv/" })
+  assert.equal(evolve.result.translation, "（使）逐渐形成，逐步发展；进化；演变；第三个义项")
+  assert.equal(evolve.result.senses.length, 2)
+  assert.equal(evolve.result.examples.length, 3, "card examples are capped at three")
+  assert.equal(evolve.event.context?.sentence, "Languages evolve over time.")
+  assert.equal(evolve.event.source?.title, "Demo")
+
+  const phrase = await service.translate({ text: "give up", type: "phrase" })
+  assert.equal(aiCalls, 0)
+  assert.equal(phrase.result.type, "phrase")
+  assert.equal(phrase.result.provider, "dictionary")
+  assert.equal(phrase.result.source, "merriam")
+  assert.equal(phrase.result.translation, "投降；认输；放弃")
+
+  const history = await service.historyList({})
+  assert.equal(history.total, 2)
+  assert.equal(history.items.find((item) => item.key === "give up")?.preview, "投降；认输；放弃")
+  assert.equal(history.items.find((item) => item.key === "evolve")?.preview, "（使）逐渐形成，逐步发展；进化；演变；第三个义项")
+
+  // Misses and sentences still go through the existing AI path.
+  const miss = await service.translate({ text: "idempotent" })
+  assert.equal(aiCalls, 1)
+  assert.equal(miss.result.provider, "ai")
+  assert.ok(miss.result.createdAt)
+  const sentence = await service.translate({ text: "The prisoner is bound to face his execution." })
+  assert.equal(aiCalls, 2)
+  assert.equal(sentence.result.provider, "ai")
+  assert.deepEqual(lookups, ["evolve", "give up", "idempotent"], "sentences must skip dictionary lookup")
+})
+
+test("dictionary alias hits add a base-form note and dictionary errors fall back to AI", async () => {
+  let aiCalls = 0
+  const dictionary = {
+    lookup(text: string) {
+      if (text === "evolving") {
+        return {
+          source: "oald" as const,
+          headword: "evolve",
+          senses: [{ partOfSpeech: "v.", definitions: ["（使）逐渐形成"] }],
+          examples: [],
+          match: "alias" as const,
+        }
+      }
+      if (text === "boom") throw new Error("database is locked")
+      return undefined
+    },
+  }
+  const service = new VocabService({
+    kv: new MemoryKV(),
+    generate: async () => {
+      aiCalls += 1
+      return TRANSLATION_JSON
+    },
+    dictionary,
+  })
+  const alias = await service.translate({ text: "evolving" })
+  assert.equal(aiCalls, 0)
+  assert.equal(alias.result.provider, "dictionary")
+  assert.equal(alias.result.headword, "evolve")
+  assert.equal(alias.result.note, "已按原形 evolve 查询。")
+
+  const failedDictionary = await service.translate({ text: "boom" })
+  assert.equal(aiCalls, 1, "dictionary errors should fall back to AI, not fail the request")
+  assert.equal(failedDictionary.result.provider, "ai")
+})
+
 test("onChange notifies listeners after a successful record", async () => {
   const { service } = makeService()
   const reasons: string[] = []
