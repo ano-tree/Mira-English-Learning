@@ -109,16 +109,16 @@ RPC CHECK PASSED (readonly: skipped live write/event check)
 | `04-explain.png` | Explain Markdown 卡片 |
 | `05-ask.png` | Ask AI 追问卡片 |
 | `06-error.png` | 错误 token 错误卡 |
-| `10-real-translation.png` | **真实 OpenCode 插件 + 本地词典** 翻译 `bound`（v0.2.0 更新） |
+| `10-real-translation.png` | **真实 OpenCode 插件 + 本地词典** 翻译 `bound`（v0.11.0 更新） |
 | `11-real-explain.png` | **真实模型** Explain |
 | `12-real-ask.png` | **真实模型** Ask 追问 |
 | `20-gui-history.png` | GUI harness 历史列表（浅色） |
 | `21-gui-detail-ask.png` | GUI Ask 详情 |
-| `22-gui-detail-translation.png` | GUI 翻译详情（词典来源 pill，v0.2.0 更新） |
+| `22-gui-detail-translation.png` | GUI 翻译详情（词典来源 pill，v0.11.0 更新） |
 | `23-gui-connect.png` | GUI 连接信息（token 默认隐藏） |
 | `24-gui-dark.png` | GUI 暗色主题 |
 
-## 6. v0.2.0 追加验收：本地词典导入 + 词典优先翻译
+## 6. v0.11.0 追加验收：本地词典导入 + 词典优先翻译
 
 环境不变（Windows、OpenCode Desktop 2.5.1 / Bun 1.4.4、Node 26、Edge 159）。对应 [docs/backlog.md](backlog.md) 的 BUG-001 / PERF-001，实现说明见 [docs/dictionaries.md](dictionaries.md)。
 
@@ -145,7 +145,7 @@ RPC CHECK PASSED (readonly: skipped live write/event check)
 | Mock 扩展 E2E | `node run.mjs` | 10 项原有检查全部通过（AI/mock 路径未回归） |
 | GUI harness | `node gui-check.mjs` | 9 组全部通过；词典详情显示来源 pill、隐藏重复摘要 |
 | 严格 CSP | `node csp-check.mjs` | 通过（本次未改扩展网络/安全逻辑） |
-| 热重载与运行期替换 | 真实 OpenCode 2.5.1 | 新版本接管旧版共享桥接（37821），health/status 返回 `0.2.0`；重新导入数据库时插件无需重启，后续查询立即读取新库；无 `failed to load plugin` |
+| 热重载与运行期替换 | 真实 OpenCode 2.5.1 | 新版本接管旧版共享桥接（37821），health/status 返回 `0.11.0`；重新导入数据库时插件无需重启，后续查询立即读取新库；无 `failed to load plugin` |
 
 典型结果：
 
@@ -164,11 +164,11 @@ carry out → merriam phr. v. 实施；完成；兑现（诺言）；实施（�
 - 词典缺失/损坏/查询抛错 → 仍走 AI（单测 + 插件启动测试使用不存在的 `dictionaryPath` 验证日志警告与回退）。
 - `evolve` 的英美音标修正为 `/iˈvɒlv/`、`/iˈvɑːlv/`，`bound` 为 `/baʊnd/`（此前错误取到了 `bounded` 的发音，已加测试/基准校验）。
 
-### 仍未验证 / 已知限制（v0.2.0）
+### 仍未验证 / 已知限制（v0.11.0）
 
 - 搭配（`collocations` 表）与韦氏同反义尚未在卡片/详情展示。
 - 词典未命中（如 `idempotent`）的 Translation 仍为 AI 非流式，约 10–20 秒；短语/句子同理。
 - 真实 AI 兜底只在 OpenCode 桥接用 `idempotent` 验证一次（11.8s）；AI 服务不可用、错误重试等仍沿用既有单测/错误卡覆盖。
 - Chrome 实机加载仍未自动化验证；Edge 已验证。
 - 结果卡词义前的列表圆点（UI-001）按用户要求留待后续版本。
-- 公共仓库历史中旧的 v0.1.0 截图/计数描述保留为当时验收记录；以本节 v0.2.0 结果为准。
+- 公共仓库历史中旧的 v0.1.0 截图/计数描述保留为当时验收记录；以本节 v0.11.0 结果为准。

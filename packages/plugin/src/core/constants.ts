@@ -1,4 +1,4 @@
-export const VERSION = "0.2.0"
+export const VERSION = "0.11.0"
 export const PLUGIN_ID = "english-vocab"
 export const BRIDGE_NAME = "english-vocab-bridge"
 export const DEFAULT_BRIDGE_PORT = 37821

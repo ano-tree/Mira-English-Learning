@@ -4,7 +4,7 @@
 
 这是一个适合“边读英文资料边积累”的个人英语学习插件：网页划词只是入口，历史是数据底座，后续会基于真实遇到的词和你的学习目标生成每日记忆卡。
 
-**当前版本：v0.2.0（M0 + 本地词典优先翻译）** · [MIT License](LICENSE)
+**当前版本：v0.11.0（M0 + 本地词典优先翻译）** · [MIT License](LICENSE)
 
 - 规格与验收契约：[docs/spec.md](docs/spec.md)
 - 验收记录与已知限制：[docs/verification.md](docs/verification.md)
@@ -82,7 +82,7 @@ Windows 路径示例：`"D:/path/to/opencode-english-vocab/packages/plugin"`。
 
 ```bash
 curl http://127.0.0.1:37821/v1/health
-# {"ok":true,"name":"english-vocab-bridge","version":"0.2.0","port":37821}
+# {"ok":true,"name":"english-vocab-bridge","version":"0.11.0","port":37821}
 ```
 
 ### 2. 本地词典（可选，但强烈推荐）
@@ -200,7 +200,7 @@ python scripts/import-dictionaries.py --oald <oald.mdx> --merriam <merriam.mdx> 
 
 ## 已知限制与路线图
 
-- **词典优先 Translation 已实现（v0.2.0）**：OALD / 韦氏收录的单词与常见短语为本地查询（OpenCode 桥接实测 3–49ms），不再等待模型；未收录的词、短语、句子仍由 AI 生成（标注 `AI`，通常数秒到二十秒），AI 请求非流式。
+- **词典优先 Translation 已实现（v0.11.0）**：OALD / 韦氏收录的单词与常见短语为本地查询（OpenCode 桥接实测 3–49ms），不再等待模型；未收录的词、短语、句子仍由 AI 生成（标注 `AI`，通常数秒到二十秒），AI 请求非流式。
 - 词典源为学习型双语词典，覆盖日常与通用词汇；软件/AI 新词（如 `idempotent`）未收录时回退 AI。`collocations` 表已导入但卡片暂未展示搭配；韦氏同反义尚未展示。
 - 词典**不含**牛津/韦氏原文件与生成数据库；使用者需自行合法获取并本地导入，否则自动回退 AI。
 - 结果卡词义前的列表圆点样式调整仍记录在 [docs/backlog.md](docs/backlog.md)（UI-001）。
