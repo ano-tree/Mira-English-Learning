@@ -161,7 +161,7 @@ export class VocabService {
       createdAt,
     }
     if (hit.phonetic) result.phonetic = hit.phonetic
-    if (hit.match !== "exact") result.note = `已按原形 ${hit.headword} 查询。`
+    // UI-002: alias / morphology hits silently return the base-form entry; no "已按原形 … 查询。" hint.
     return result
   }
 

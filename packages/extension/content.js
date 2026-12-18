@@ -11,6 +11,9 @@
   const LATIN = /[A-Za-z]/
   const WORD_RE = /^[A-Za-z][A-Za-z'’\-]*$/
   const DICTIONARY_LABELS = { oald: "牛津高阶", merriam: "韦氏高阶" }
+  const BASE_FORM_HINT_RE = /^已按原形 .+ 查询。$/
+  const EXTENSION_RELOADED_CODE = "EXTENSION_CONTEXT_INVALIDATED"
+  const EXTENSION_RELOADED_MESSAGE = "扩展已更新或重新加载，请刷新当前页面后再试。"
 
   function providerLabel(result) {
     return result && result.provider === "dictionary"
@@ -76,11 +79,10 @@
 .ev-pill { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: none; background: var(--ev-blue-soft); color: var(--ev-blue); }
 .ev-summary { margin: 0 0 12px; font-size: 15px; line-height: 1.55; font-weight: 560; }
 .ev-lead { font-size: 16px; line-height: 1.62; font-weight: 540; margin-bottom: 10px; }
-.ev-sense { display: flex; gap: 8px; margin: 0 0 9px; }
-.ev-pos { flex: 0 0 auto; min-width: 34px; padding-top: 1px; font-size: 12px; font-weight: 700; font-style: italic; color: var(--ev-blue); }
-.ev-defs { margin: 0; padding: 0 0 0 15px; display: flex; flex-direction: column; gap: 3px; }
-.ev-defs li { padding-left: 1px; }
-.ev-defs li::marker { color: var(--ev-muted); }
+.ev-sense { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 9px; }
+.ev-pos { flex: 0 0 34px; padding-top: 1px; font-size: 12px; font-weight: 700; font-style: italic; color: var(--ev-blue); }
+.ev-defs { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.ev-defs li { padding-left: 0; }
 .ev-example { margin: 8px 0; padding: 8px 10px; border-left: 2px solid color-mix(in srgb, var(--ev-blue) 48%, transparent); border-radius: 0 8px 8px 0; background: var(--ev-soft); }
 .ev-ex-en { font-size: 13px; line-height: 1.5; }
 .ev-ex-zh { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--ev-muted); }
@@ -321,7 +323,9 @@
       els = { host, shadow, hlLayer, float, toolbar, result }
       if (typeof ResizeObserver !== "undefined") {
         resizeObserver = new ResizeObserver(() => {
-          if (!repositioning) scheduleReposition()
+          // Runs before paint; reposition synchronously so a growing result card never covers
+          // the selected text even for one frame.
+          if (!repositioning) reposition()
         })
         resizeObserver.observe(float)
       }
@@ -619,19 +623,53 @@
   }
 
   // ---------- bridge ----------
+  function extensionContextAlive() {
+    try {
+      return typeof chrome !== "undefined" && !!chrome && !!chrome.runtime && typeof chrome.runtime.id === "string" && chrome.runtime.id.length > 0
+    } catch {
+      return false
+    }
+  }
+
+  function contextLostError() {
+    return { ok: false, code: EXTENSION_RELOADED_CODE, message: EXTENSION_RELOADED_MESSAGE }
+  }
+
   function bridgeRequest(method, path, body, timeoutMs) {
     return new Promise((resolve) => {
+      // After the extension is reloaded/updated, old content scripts in already-open tabs keep
+      // running but lose chrome.runtime ("Cannot read properties of undefined (reading 'sendMessage')").
+      if (!extensionContextAlive()) {
+        resolve(contextLostError())
+        return
+      }
       try {
         chrome.runtime.sendMessage({ type: "vocab-api", method, path, body, timeoutMs }, (response) => {
-          const lastError = chrome.runtime.lastError
+          let runtime = null
+          try {
+            runtime = typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null
+          } catch {
+            runtime = null
+          }
+          const lastError = runtime ? runtime.lastError : { message: "Extension context invalidated." }
           if (lastError) {
-            resolve({ ok: false, code: "EXTENSION_ERROR", message: lastError.message || "The extension background worker is unavailable." })
+            const text = lastError.message || "The extension background worker is unavailable."
+            if (!runtime || /Extension context invalidated|message port closed/i.test(text)) {
+              resolve(contextLostError())
+              return
+            }
+            resolve({ ok: false, code: "EXTENSION_ERROR", message: text })
             return
           }
           resolve(response || { ok: false, code: "NO_RESPONSE", message: "No response from the extension background worker." })
         })
       } catch (error) {
-        resolve({ ok: false, code: "EXTENSION_ERROR", message: String(error && error.message ? error.message : error) })
+        const text = String(error && error.message ? error.message : error)
+        if (!extensionContextAlive() || /Extension context invalidated|reading 'sendMessage'|Cannot read properties of undefined/i.test(text)) {
+          resolve(contextLostError())
+          return
+        }
+        resolve({ ok: false, code: "EXTENSION_ERROR", message: text })
       }
     })
   }
@@ -639,7 +677,8 @@
   // ---------- rendering helpers ----------
   function showResultPanel() {
     els.result.hidden = false
-    scheduleReposition()
+    // Measure and reposition before the browser paints the new result/loading content.
+    reposition()
   }
 
   function appendSavedFooter(dictionarySource) {
@@ -675,26 +714,32 @@
     showResultPanel()
   }
 
-  function showError(message, retry) {
+  function showError(message, retry, code) {
+    const contextLost = code === EXTENSION_RELOADED_CODE
     view = "error"
     syncToolbar()
     clear(els.result)
     els.result.scrollTop = 0
     const wrap = el("div", "ev-error")
     wrap.setAttribute("role", "alert")
+    wrap.dataset.code = code || ""
     const head = el("div", "ev-error-head")
     head.appendChild(el("div", "ev-error-icon", "!"))
     const body = el("div", "")
-    body.appendChild(el("p", "ev-error-title", "Couldn't finish that"))
-    body.appendChild(el("p", "ev-error-msg", message || "Something went wrong. Please try again."))
+    body.appendChild(el("p", "ev-error-title", contextLost ? "This page needs a refresh" : "Couldn't finish that"))
+    body.appendChild(el("p", "ev-error-msg", contextLost ? EXTENSION_RELOADED_MESSAGE : message || "Something went wrong. Please try again."))
     head.appendChild(body)
     wrap.appendChild(head)
     const actions = el("div", "ev-error-actions")
-    const retryButton = el("button", "ev-action is-primary", "Retry")
+    const retryButton = el("button", "ev-action is-primary", contextLost ? "Reload page" : "Retry")
     retryButton.type = "button"
     retryButton.addEventListener("click", (event) => {
       event.preventDefault()
       event.stopPropagation()
+      if (contextLost) {
+        location.reload()
+        return
+      }
       if (state) retry()
     })
     const closeButton = el("button", "ev-action", "Close")
@@ -825,8 +870,10 @@
     const translation = str(result.translation)
     const senses = Array.isArray(result.senses) ? result.senses : []
     const examples = Array.isArray(result.examples) ? result.examples : []
-    const note = str(result.note)
     const isDictionary = result.provider === "dictionary"
+    const rawNote = str(result.note)
+    // UI-002: silent base-form aliases must not show "已按原形 ... 查询。" hints (also hides old cached data).
+    const note = isDictionary && BASE_FORM_HINT_RE.test(rawNote) ? "" : rawNote
     // Dictionary hits already carry POS-grouped definitions; showing the concatenated summary
     // above them would duplicate the first meaning and eat vertical space in the card.
     const showSummary = !!translation && !(isDictionary && senses.length > 0)
@@ -977,9 +1024,13 @@
     })
     if (!state || state !== myState || seq !== requestSeq) return
     if (!response || !response.ok) {
-      showError((response && response.message) || "The request failed.", () => {
-        if (state === myState) void runAction(action)
-      })
+      showError(
+        (response && response.message) || "The request failed.",
+        () => {
+          if (state === myState) void runAction(action)
+        },
+        response && response.code,
+      )
       return
     }
     const result = response.data && response.data.result ? response.data.result : {}
@@ -1045,9 +1096,13 @@
     if (!state || state !== myState || seq !== requestSeq) return
     if (!response || !response.ok) {
       ask.pending = null
-      showError((response && response.message) || "The request failed.", () => {
-        if (state === myState) void submitAsk(question)
-      })
+      showError(
+        (response && response.message) || "The request failed.",
+        () => {
+          if (state === myState) void submitAsk(question)
+        },
+        response && response.code,
+      )
       return
     }
     const result = response.data && response.data.result ? response.data.result : {}

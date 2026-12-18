@@ -72,7 +72,21 @@ function startMockBridge() {
         await new Promise((resolve) => setTimeout(resolve, state.delayMs))
         if (isWord) {
           const lower = text.toLowerCase().replace(/[^a-z'-]/g, "")
-          if (lower === "bound") {
+          if (lower === "sponsors" || lower === "sponsor") {
+            result = {
+              kind: "translation", text, type: "word", headword: "sponsor",
+              phonetic: { uk: "/ˈspɒnsə(r)/", us: "/ˈspɑːnsər/" },
+              translation: "v. 赞助；主办 n. 赞助商",
+              senses: [
+                { partOfSpeech: "v.", definitions: ["赞助；资助", "主办；发起"] },
+                { partOfSpeech: "n.", definitions: ["赞助商；赞助者"] },
+              ],
+              examples: [{ en: "Local companies sponsor the community events.", zh: "当地企业赞助社区活动。" }],
+              // Simulates a v0.11.0-era record: the UI (UI-002) must suppress this base-form hint.
+              note: "已按原形 sponsor 查询。",
+              provider: "dictionary", source: "oald", createdAt,
+            }
+          } else if (lower === "bound") {
             result = {
               kind: "translation", text, type: "word", headword: "bound",
               phonetic: { uk: "/baʊnd/", us: "/baʊnd/" },
@@ -176,6 +190,7 @@ const TEST_HTML = `<!doctype html>
   <p class="muted" id="p-zh">这段中文不应触发划词卡片，但它旁边的英文 execution 可以。</p>
   <h2>Notes</h2>
   <p id="p4">Researchers use <code>npm run build</code> to bundle the extension before loading it in the browser.</p>
+  <p id="p5">Local companies sponsor the community events, and the sponsors support open-source projects.</p>
 </main></body></html>`
 
 function startPageServer() {
@@ -461,6 +476,58 @@ try {
   await page.waitForTimeout(100)
   assert.equal(await toolbar(page).isVisible(), false, "Esc should close the card")
   results.push("A3 scroll + Esc close card")
+
+  // --- UI-001 / UI-002: silent alias dictionary card, no bullet markers, no base-form hint ---
+  await page.mouse.click(200, 740)
+  await dragSelect(page, "sponsors")
+  await waitToolbar(page)
+  await page.locator('#english-vocab-host button[data-action="translate"]').click()
+  await page.locator("#english-vocab-host .ev-word").waitFor({ state: "visible", timeout: 5000 })
+  assert.equal((await page.locator("#english-vocab-host .ev-word").textContent()).trim(), "sponsor")
+  assert.equal(await page.locator("#english-vocab-host .ev-note").count(), 0, "UI-002: old base-form hint must not render")
+  const defsStyle = await page.locator("#english-vocab-host .ev-defs").first().evaluate((el) => {
+    const style = getComputedStyle(el)
+    return { listStyleType: style.listStyleType, paddingLeft: style.paddingLeft }
+  })
+  assert.equal(defsStyle.listStyleType, "none", "UI-001: sense definitions must not show bullet markers")
+  assert.equal(defsStyle.paddingLeft, "0px", "UI-001: no leftover marker indentation")
+  assert.match(await page.locator("#english-vocab-host .ev-result .ev-saved").textContent(), /Saved to Vocabulary · 牛津高阶/)
+  await page.screenshot({ path: path.join(shotDir, "07-dictionary-alias.png") })
+  results.push("UI-001/UI-002: dictionary alias card has no sense bullets and hides the base-form hint")
+
+  // --- Stale content script after extension reload: friendly refresh card, then reload recovers ---
+  await worker.evaluate(() => {
+    setTimeout(() => chrome.runtime.reload(), 30)
+  }).catch(() => undefined)
+  await page.waitForTimeout(1600)
+  await page.locator('#english-vocab-host button[data-action="explain"]').click()
+  await page.locator("#english-vocab-host .ev-error").waitFor({ state: "visible", timeout: 4000 })
+  const stale = await page.locator("#english-vocab-host .ev-error").evaluate((el) => ({
+    code: el.dataset.code,
+    title: el.querySelector(".ev-error-title")?.textContent?.trim(),
+    message: el.querySelector(".ev-error-msg")?.textContent?.trim(),
+    primary: el.querySelector(".ev-action.is-primary")?.textContent?.trim(),
+  }))
+  assert.equal(stale.code, "EXTENSION_CONTEXT_INVALIDATED")
+  assert.equal(stale.title, "This page needs a refresh")
+  assert.match(stale.message, /扩展已更新或重新加载/)
+  assert.equal(stale.primary, "Reload page")
+  assert.equal(
+    await page.locator('#english-vocab-host button[data-action="explain"]').evaluate((el) => el.classList.contains("is-active")),
+    true,
+    "the action that hit the stale context should stay highlighted",
+  )
+  await page.waitForTimeout(220) // let the 120ms active-button color transition settle for the screenshot
+  await page.screenshot({ path: path.join(shotDir, "08-extension-reloaded.png") })
+  await Promise.all([page.waitForLoadState("domcontentloaded", { timeout: 8000 }), page.locator("#english-vocab-host .ev-error .ev-action.is-primary").click()])
+  await page.locator("#p2").waitFor({ state: "visible", timeout: 5000 })
+  await page.waitForTimeout(700)
+  await dragSelect(page, "bound")
+  await waitToolbar(page)
+  await page.locator('#english-vocab-host button[data-action="translate"]').click()
+  await page.locator("#english-vocab-host .ev-word").waitFor({ state: "visible", timeout: 5000 })
+  assert.equal((await page.locator("#english-vocab-host .ev-word").textContent()).trim(), "bound")
+  results.push("stale content script shows friendly Reload page card; reloading recovers with the new extension build")
 
   // --- Summary of mock requests ---
   const counts = bridge.state.requests.reduce((acc, r) => ((acc[r.path] = (acc[r.path] || 0) + 1), acc), {})

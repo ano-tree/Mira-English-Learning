@@ -117,8 +117,11 @@ try {
   assert.equal(await page.locator("#english-vocab-host .ev-summary").count(), 0, "dictionary word hides duplicate summary")
   assert.match(savedText, /Saved to Vocabulary · 牛津高阶/)
   const box = await page.locator("#english-vocab-host .ev-float").boundingBox()
-  assert.ok(box.x >= 8 && box.y >= 8 && box.x + box.width <= 1272 && box.y + box.height <= 792, "card inside viewport")
-  assert.ok(box.y + box.height <= rect.top - 1 || box.y >= rect.bottom + 1, "card must not cover selection")
+  assert.ok(box.x >= 8 && box.y >= 8 && box.x + box.width <= 1272 && box.y + box.height <= 792, `card inside viewport: box=${JSON.stringify(box)}`)
+  assert.ok(
+    box.y + box.height <= rect.top - 1 || box.y >= rect.bottom + 1,
+    `card must not cover selection: float bottom=${box.y + box.height}, selection top=${rect.top}, gap=${rect.top - (box.y + box.height)}`,
+  )
   console.log(`real dictionary translate OK in ${translateMs}ms:`, word, "|", phon, "| senses", senses, "| examples", examples, "|", savedText)
   await page.screenshot({ path: path.join(shotDir, "10-real-translation.png") })
 

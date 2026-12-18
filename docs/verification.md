@@ -109,12 +109,14 @@ RPC CHECK PASSED (readonly: skipped live write/event check)
 | `04-explain.png` | Explain Markdown 卡片 |
 | `05-ask.png` | Ask AI 追问卡片 |
 | `06-error.png` | 错误 token 错误卡 |
-| `10-real-translation.png` | **真实 OpenCode 插件 + 本地词典** 翻译 `bound`（v0.11.0 更新） |
+| `07-dictionary-alias.png` | 词典别名 `sponsors → sponsor`：无圆点、无“已按原形”提示（v0.11.1） |
+| `08-extension-reloaded.png` | 扩展重载后的旧页面提示 “This page needs a refresh / Reload page”（v0.11.1） |
+| `10-real-translation.png` | **真实 OpenCode 插件 + 本地词典** 翻译 `bound`（v0.11.1 更新，无词义圆点） |
 | `11-real-explain.png` | **真实模型** Explain |
 | `12-real-ask.png` | **真实模型** Ask 追问 |
 | `20-gui-history.png` | GUI harness 历史列表（浅色） |
 | `21-gui-detail-ask.png` | GUI Ask 详情 |
-| `22-gui-detail-translation.png` | GUI 翻译详情（词典来源 pill，v0.11.0 更新） |
+| `22-gui-detail-translation.png` | GUI 翻译详情（词典来源 pill、无圆点、旧提示已隐藏，v0.11.1 更新） |
 | `23-gui-connect.png` | GUI 连接信息（token 默认隐藏） |
 | `24-gui-dark.png` | GUI 暗色主题 |
 
@@ -151,7 +153,7 @@ RPC CHECK PASSED (readonly: skipped live write/event check)
 
 ```text
 evolve    → oald    v.   （使）逐渐形成，逐步发展，逐渐演变 | 进化；演化                      3 examples
-evolving  → oald    → alias to evolve，note: 已按原形 evolve 查询。                         7.6ms
+evolving  → oald    → alias to evolve（v0.11.0 当时带“已按原形 evolve 查询。”note；v0.11.1 已按 UI-002 移除） 7.6ms
 bound     → oald    adj./v./n.  UK /baʊnd/ US /baʊnd/；一定会；很可能会；受…约束…           4.2ms
 give up   → oald    phr. v. 投降；认输；放弃；3 examples                                    3.8ms
 carry out → merriam phr. v. 实施；完成；兑现（诺言）；实施（计划）；3 examples             9.1ms
@@ -171,4 +173,34 @@ carry out → merriam phr. v. 实施；完成；兑现（诺言）；实施（�
 - 真实 AI 兜底只在 OpenCode 桥接用 `idempotent` 验证一次（11.8s）；AI 服务不可用、错误重试等仍沿用既有单测/错误卡覆盖。
 - Chrome 实机加载仍未自动化验证；Edge 已验证。
 - 结果卡词义前的列表圆点（UI-001）按用户要求留待后续版本。
-- 公共仓库历史中旧的 v0.1.0 截图/计数描述保留为当时验收记录；以本节 v0.11.0 结果为准。
+- 公共仓库历史中旧的 v0.1.0 截图/计数描述保留为当时验收记录；v0.11.0 小节为当时结果，v0.11.1 起的行为以第 7 节为准。
+
+## 7. v0.11.1 追加验收：UI-001、UI-002 与旧扩展上下文提示
+
+日期：2026-12-18。环境同上。对应 [docs/backlog.md](backlog.md) 的 UI-001 / UI-002，版本号 `0.11.1`。
+
+### 改动
+
+1. **UI-001 去掉词义小圆点**：扩展 `.ev-defs` 与 GUI `.evp-sense-list` 改为 `list-style: none; padding: 0`，词性列固定 `34px`；词义自然对齐，例句/Explain Markdown 列表圆点保留。
+2. **UI-002 去掉“已按原形 … 查询。”提示**：`VocabService.dictionaryResult` 不再写该 `note`；扩展与 Vocabulary 详情页同时过滤旧记录中的这条提示（其他 note 仍显示）；别名/词形映射功能不变。
+3. **旧内容脚本（扩展重载后）友好提示**：`bridgeRequest` 在 `chrome.runtime` 失效时返回 `EXTENSION_CONTEXT_INVALIDATED`；错误卡显示 “This page needs a refresh / 扩展已更新或重新加载，请刷新当前页面后再试。”，主按钮变成 **Reload page**，不再给出无用的 Retry，也不再抛出 `Cannot read properties of undefined (reading 'sendMessage')`。
+4. **结果卡瞬态定位修复（顺带）**：结果/骨架内容显示时同步 `reposition()`、ResizeObserver 在绘制前直接重排，避免快速词典响应下结果卡在下一帧前瞬间压住选区（真实 E2E 的几何断言捕获到后修复，选区与工具栏间隙恢复正常）。
+
+### 验证结果
+
+| 检查 | 命令 / 方式 | 结果 |
+|---|---|---|
+| 插件单测/集成 | `npm test` | **18 / 18 通过**；别名命中 `note === undefined` 断言；`tsc`、`vite build` 通过 |
+| mock 扩展 E2E | `node run.mjs` | 原有 10 项 + 新增 2 项全部通过；共 12 项检查 |
+| — UI-001/UI-002 | mock 返回旧式 `sponsor` 词典记录（带旧 `note`） | `.ev-defs` computed `list-style-type: none`、`padding-left: 0px`；`.ev-note` 数量 0；`ev-word=sponsor`、`Saved to Vocabulary · 牛津高阶` |
+| — 扩展重载旧页 | 服务端调用 `chrome.runtime.reload()` 后点 Explain | 卡片 `data-code=EXTENSION_CONTEXT_INVALIDATED`、标题 “This page needs a refresh”、按钮 “Reload page”；点击后页面刷新并重新加载扩展，随后划词 Translate 成功；截图 `08-extension-reloaded.png` |
+| GUI harness | `node gui-check.mjs` | 9 组通过；`.evp-sense-list` 无 marker/无缩进；旧历史记录 `idempotent` 的“已按原形 idempotent 查询。”提示不渲染 |
+| 真实桥接词典 | `node dictionary-check.mjs` | 5 个词全部 `provider: dictionary`，`note === undefined`（含 `evolving` 别名）；3–65ms |
+| 真实扩展 E2E | `node run-real.mjs` | 通过；`bound` 词典卡 629ms（无 `.ev-summary`/无 `.ev-note`、底部 `牛津高阶`）；Explain 10.5s、Ask 4.0s；几何断言通过（float 与选区不重叠）；历史 bound ×19 |
+| 真实 RPC / CSP | `rpc-check.mjs --readonly` / `csp-check.mjs` | 通过；桥接 live 版本 `0.11.1` |
+
+### 未验证 / 说明
+
+- 自动化仍只在 Edge 上加载扩展；Chrome 需手动 Reload 后使用。
+- 旧内容脚本的“失效检测”依赖 `chrome.runtime`（或 `lastError`/异常）失效；若浏览器直接卸载/禁用扩展导致旧脚本完全停止运行，则不会出现此提示卡（页面刷新即可）。
+- 本轮测试新增历史记录（真实桥接词典 5 条 + 真实 E2E 的 bound 等）；测试后会继续累积，不影响功能。

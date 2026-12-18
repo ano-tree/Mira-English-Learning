@@ -114,10 +114,16 @@ try {
   assert.equal(await page.locator(".evp-translation").count(), 0, "dictionary detail hides duplicate summary")
   assert.equal(await page.locator(".evp-sense").count(), 1)
   assert.equal(await page.locator(".evp-sense-list li").first().innerText(), "（计算机）幂等的：同一操作执行一次或多次，效果相同")
+  const senseListStyle = await page.locator(".evp-sense-list").first().evaluate((el) => {
+    const style = getComputedStyle(el)
+    return { listStyleType: style.listStyleType, paddingLeft: style.paddingLeft }
+  })
+  assert.equal(senseListStyle.listStyleType, "none", "UI-001: no bullet marker before senses")
+  assert.equal(senseListStyle.paddingLeft, "0px", "UI-001: no leftover marker indentation")
   assert.equal(await page.locator(".evp-example").count(), 1)
-  assert.match(await page.locator(".evp-note").innerText(), /API/)
+  assert.equal(await page.locator(".evp-note").count(), 0, "UI-002: legacy base-form hint must be hidden in history details")
   await page.screenshot({ path: path.join(shotDir, "22-gui-detail-translation.png") })
-  checks.push("translation detail renders phonetics, senses, examples, note")
+  checks.push("dictionary detail: source pill, no duplicate summary, no sense bullets, legacy base-form hint hidden")
 
   // 6. Explain detail
   await page.locator(".evp-back").click()

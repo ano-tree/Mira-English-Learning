@@ -277,7 +277,7 @@ test("translate is dictionary-first: local hits never call the AI", async () => 
   assert.deepEqual(lookups, ["evolve", "give up", "idempotent"], "sentences must skip dictionary lookup")
 })
 
-test("dictionary alias hits add a base-form note and dictionary errors fall back to AI", async () => {
+test("dictionary alias hits stay silent (no base-form hint) and dictionary errors fall back to AI", async () => {
   let aiCalls = 0
   const dictionary = {
     lookup(text: string) {
@@ -305,8 +305,9 @@ test("dictionary alias hits add a base-form note and dictionary errors fall back
   const alias = await service.translate({ text: "evolving" })
   assert.equal(aiCalls, 0)
   assert.equal(alias.result.provider, "dictionary")
+  assert.equal(alias.result.source, "oald")
   assert.equal(alias.result.headword, "evolve")
-  assert.equal(alias.result.note, "已按原形 evolve 查询。")
+  assert.equal(alias.result.note, undefined, "UI-002: alias hits must not include a base-form hint")
 
   const failedDictionary = await service.translate({ text: "boom" })
   assert.equal(aiCalls, 1, "dictionary errors should fall back to AI, not fail the request")

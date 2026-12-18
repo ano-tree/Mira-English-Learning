@@ -59,7 +59,7 @@ python scripts/import-dictionaries.py \
 
 ## 结果映射与降级
 
-- 命中时 `TranslationResult.provider = "dictionary"`、`source = "oald" | "merriam"`；`translation` 为第一组前 3 条释义的摘要（用于历史预览），`senses` / `examples` / `phonetic` 直接来自词典；别名/词形命中的 `note` 为 `已按原形 <headword> 查询。`。
+- 命中时 `TranslationResult.provider = "dictionary"`、`source = "oald" | "merriam"`；`translation` 为第一组前 3 条释义的摘要（用于历史预览），`senses` / `examples` / `phonetic` 直接来自词典；别名/词形命中静默返回原形词条，**不写 `note`、不显示提示**（UI-002，v0.11.1）。
 - 扩展卡片：词典单词不重复显示摘要，直接按词性分组展示释义与例句，底部标注 `Saved to Vocabulary · 牛津高阶 / 韦氏高阶`；短语顶部来源 pill 同样显示词典名；AI 结果仍标注 `AI`。
 - Vocabulary 详情页：词典记录显示来源 pill，隐藏与释义重复的摘要。
 - 词典文件不存在、损坏或查询出错：记录警告并回退 AI；不会使插件加载失败。

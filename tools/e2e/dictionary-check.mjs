@@ -52,8 +52,8 @@ for (const item of cases) {
     const phone = `UK ${result.phonetic?.uk} US ${result.phonetic?.us}`
     assert.equal(phone, item.phone, `${item.text} phonetics`)
   }
-  if (item.alias) assert.match(result.note, /已按原形 evolve 查询/)
-  else assert.equal(result.note, undefined)
+  // UI-002: alias / morphology hits map silently to the base form, with no "已按原形 … 查询。" hint.
+  assert.equal(result.note, undefined, `${item.text} must not show a base-form hint note`)
   assert.equal(result.examples.length <= 3, true, "card examples capped at 3")
   results.push({
     text: item.text,

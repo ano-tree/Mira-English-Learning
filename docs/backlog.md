@@ -1,6 +1,6 @@
 # 需求与待办记录
 
-记录用户已经提出、但明确放到后续版本处理的需求。当前 `v0.11.0` 已实现 BUG-001/PERF-001；其余条目等待后续版本，不包含在当前版本中。
+记录用户已经提出、但明确放到后续版本处理的需求。当前 `v0.11.1` 已实现 BUG-001/PERF-001、UI-001、UI-002；本清单目前没有待修复条目。新需求继续往下追加，不混入已发布改动。
 
 ## BUG-001 / PERF-001：Translation 响应太慢，应该走本地词典
 
@@ -26,7 +26,7 @@
   - 例句、解释 Markdown 列表中的圆点是否保留：按原样保留（它们不是“词义前的小圆点”）；若后续也想统一，再单独提。
 - **目标样式**：词义按行左对齐，使用悬挂缩进或保持现有缩进但无 marker；行距维持可读，不改变词性标签（`adj.` / `v.` 等）的样式与高亮。
 - **验收方向**：截图对比扩展 Translation 卡与 Vocabulary 详情，无列表圆点、无多余空白缩进、多行词义换行对齐正常；键盘/读屏语义不回退（可用 `role="list"` 或保留 `ul` 并 `list-style: none`）。
-- **状态**：仅记录，未排期。
+- **状态**：✅ 已在 **v0.11.1** 修复。扩展 `.ev-defs` 与 GUI `.evp-sense-list` 改为 `list-style: none; padding: 0`，词性列固定 34px，词义无圆点且多行对齐；例句与 Explain Markdown 列表圆点保留。由 mock E2E 与 GUI harness 的 computed style 断言覆盖。
 
 ## UI-002：不要显示“已按原形 xxx 查询”的描述性提示
 
@@ -42,7 +42,7 @@
   - GUI `packages/plugin/src/gui.tsx` `DetailView` 的 `.evp-note` 渲染（过滤旧记录里的该提示）；
   - 更新 `dictionary-check.mjs` / 单测中对该 `note` 的断言。
 - **保留**：变形词 → 原形的映射能力（`evolving → evolve`、`Sponsors → sponsor`、`modes → mode` 等），仅去掉展示的提示句。
-- **状态**：仅记录，未修改代码；与 UI-001（去掉词义前小圆点）同属后续小 UI 修复批次。
+- **状态**：✅ 已在 **v0.11.1** 修复。Service 不再给别名/词形命中写 `note`；扩展与 GUI 同时过滤旧记录里的“已按原形 … 查询。”提示（普通非提示 note 仍正常显示）；`sponsors → sponsor` 仍正常出词条。单测、`dictionary-check.mjs`、mock E2E（模拟旧记录）与 GUI harness（旧历史记录）均覆盖。
 
 ## 已解决（本轮反馈）
 

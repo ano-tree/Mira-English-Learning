@@ -4,7 +4,7 @@
 
 这是一个适合“边读英文资料边积累”的个人英语学习插件：网页划词只是入口，历史是数据底座，后续会基于真实遇到的词和你的学习目标生成每日记忆卡。
 
-**当前版本：v0.11.0（M0 + 本地词典优先翻译）** · [MIT License](LICENSE)
+**当前版本：v0.11.1（M0 + 本地词典优先翻译 + 结果卡细节与旧扩展页提示修复）** · [MIT License](LICENSE)
 
 - 规格与验收契约：[docs/spec.md](docs/spec.md)
 - 验收记录与已知限制：[docs/verification.md](docs/verification.md)
@@ -30,6 +30,10 @@
 ![本地词典驱动的 Translation 结果卡](docs/screenshots/10-real-translation.png)
 
 ![Ask AI 卡片](docs/screenshots/05-ask.png)
+
+![词典别名卡片：无词义圆点、无基形提示](docs/screenshots/07-dictionary-alias.png)
+
+![扩展重载后旧页面提示刷新](docs/screenshots/08-extension-reloaded.png)
 
 ![Vocabulary 历史面板（GUI harness）](docs/screenshots/20-gui-history.png)
 
@@ -82,7 +86,7 @@ Windows 路径示例：`"D:/path/to/opencode-english-vocab/packages/plugin"`。
 
 ```bash
 curl http://127.0.0.1:37821/v1/health
-# {"ok":true,"name":"english-vocab-bridge","version":"0.11.0","port":37821}
+# {"ok":true,"name":"english-vocab-bridge","version":"0.11.1","port":37821}
 ```
 
 ### 2. 本地词典（可选，但强烈推荐）
@@ -200,15 +204,16 @@ python scripts/import-dictionaries.py --oald <oald.mdx> --merriam <merriam.mdx> 
 
 ## 已知限制与路线图
 
-- **词典优先 Translation 已实现（v0.11.0）**：OALD / 韦氏收录的单词与常见短语为本地查询（OpenCode 桥接实测 3–49ms），不再等待模型；未收录的词、短语、句子仍由 AI 生成（标注 `AI`，通常数秒到二十秒），AI 请求非流式。
+- **词典优先 Translation 已实现（v0.11.0）**：OALD / 韦氏收录的单词与常见短语为本地查询（OpenCode 桥接实测 3–65ms），不再等待模型；未收录的词、短语、句子仍由 AI 生成（标注 `AI`，通常数秒到二十秒），AI 请求非流式。
+- **v0.11.1 已修复 UI 细节**：词义列表不再显示小圆点（UI-001）；变形词命中别名时不再显示“提示 已按原形 … 查询。”，旧历史记录里的该提示也会隐藏（UI-002）。扩展重新加载后，已打开的旧页面不再抛 `Cannot read properties of undefined (reading 'sendMessage')`，而是显示 “This page needs a refresh / Reload page” 卡片，点一下刷新即可恢复。
 - 词典源为学习型双语词典，覆盖日常与通用词汇；软件/AI 新词（如 `idempotent`）未收录时回退 AI。`collocations` 表已导入但卡片暂未展示搭配；韦氏同反义尚未展示。
 - 词典**不含**牛津/韦氏原文件与生成数据库；使用者需自行合法获取并本地导入，否则自动回退 AI。
-- 结果卡词义前的列表圆点样式调整仍记录在 [docs/backlog.md](docs/backlog.md)（UI-001）。
 - Ask AI 在卡片内可连续追问，但历史里每次问答是独立事件。OpenCode GUI 插件 API 仍为实验性，升级 OpenCode 后需要重新 `tsc`、构建并运行 GUI 检查。
+- 浏览器扩展更新/重载后，已打开的页面仍保留旧内容脚本：卡片会提示刷新，不会真正发请求或写历史；刷新页面后恢复正常（自动化测试覆盖）。
 - 暂未实现：PDF 划词、每日 10 张记忆卡与复习算法、学习目标设置界面、发音播放、清空历史。
 - 跨位置 RPC 事件投递不稳定（面板另有 5 秒轮询兜底）；插件会按位置加载并在服务进程内共享一个桥接，新版本加载时会接管旧版本的桥接。
 
-后续顺序：去掉词义圆点（UI-001）→ 学习目标/清空历史设置 + 配对方便化 → Explanation 流式输出与搭配/同反义展示 → 每日 10 张记忆卡 → PDF 采集适配器。
+后续顺序：学习目标/清空历史设置 + 配对方便化 → Explanation 流式输出与搭配/同反义展示 → 每日 10 张记忆卡 → PDF 采集适配器。
 
 ## License
 

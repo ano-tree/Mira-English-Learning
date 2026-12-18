@@ -48,6 +48,7 @@ const historyTab: PanelTab = {
 
 const TYPE_LABELS: Record<string, string> = { word: "word", phrase: "phrase", sentence: "sentence" }
 const DICTIONARY_LABELS: Record<string, string> = { oald: "牛津高阶", merriam: "韦氏高阶" }
+const BASE_FORM_HINT_RE = /^已按原形 .+ 查询。$/
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: "all", label: "All" },
   { id: "word", label: "Words" },
@@ -110,11 +111,10 @@ const CSS = `
 .evp-phonetic b { font-weight: 600; font-size: 10.5px; letter-spacing: .03em; color: color-mix(in srgb, currentColor 45%, transparent); margin-right: 4px; }
 .evp-translation { margin: 0 0 12px; font-size: 15px; line-height: 1.55; font-weight: 560; }
 .evp-divider { height: 1px; margin: 10px 0 12px; background: color-mix(in srgb, currentColor 11%, transparent); }
-.evp-sense { display: flex; gap: 8px; margin-bottom: 9px; }
-.evp-pos { flex: 0 0 auto; min-width: 34px; padding-top: 1px; font-size: 12px; font-weight: 700; font-style: italic; color: #2563eb; }
-.evp-sense-list { margin: 0; padding: 0 0 0 15px; display: flex; flex-direction: column; gap: 3px; }
-.evp-sense-list li { padding-left: 1px; }
-.evp-sense-list li::marker { color: color-mix(in srgb, currentColor 36%, transparent); }
+.evp-sense { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 9px; }
+.evp-pos { flex: 0 0 34px; padding-top: 1px; font-size: 12px; font-weight: 700; font-style: italic; color: #2563eb; }
+.evp-sense-list { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.evp-sense-list li { padding-left: 0; }
 .evp-example { margin: 8px 0; padding: 8px 10px; border-left: 2px solid color-mix(in srgb, #3b82f6 48%, transparent); border-radius: 0 8px 8px 0; background: color-mix(in srgb, currentColor 4%, transparent); }
 .evp-example-en { font-size: 13px; line-height: 1.5; }
 .evp-example-zh { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: color-mix(in srgb, currentColor 62%, transparent); }
@@ -243,6 +243,11 @@ function DetailView(props: { event: VocabEvent; onBack: () => void; onCopy: (tex
   const isDictionary = () => str(result().provider) === "dictionary"
   const senseList = () => (Array.isArray(result().senses) ? (result().senses as Array<Record<string, unknown>>) : [])
   const dictionaryLabel = () => DICTIONARY_LABELS[str(result().source)] ?? ""
+  // UI-002: hide the old alias hint on already-recorded history items, and never show it for new records.
+  const visibleNote = () => {
+    const note = str(result().note)
+    return isDictionary() && BASE_FORM_HINT_RE.test(note) ? "" : note
+  }
   const copyText = () => {
     if (kind() === "translation") {
       const lines: string[] = []
@@ -324,8 +329,8 @@ function DetailView(props: { event: VocabEvent; onBack: () => void; onCopy: (tex
             </Show>
           )}
         </For>
-        <Show when={str(result().note)}>
-          <div class="evp-note"><b>语境</b>　{str(result().note)}</div>
+        <Show when={visibleNote()}>
+          <div class="evp-note"><b>{isDictionary() ? "提示" : "语境"}</b>　{visibleNote()}</div>
         </Show>
       </Show>
 
