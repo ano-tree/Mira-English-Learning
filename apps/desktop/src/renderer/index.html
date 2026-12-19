@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    />
+    <title>English Learning</title>
+    <link rel="stylesheet" href="styles/base.css" />
+    <link rel="stylesheet" href="styles/b2.css" />
+    <link rel="stylesheet" href="styles/app.css" />
+  </head>
+  <body class="tpl-b2 el-app">
+    <div class="app el-app-shell">
+      <aside class="side el-side" aria-label="主导航">
+        <div class="el-brand">
+          <span class="el-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 5.5c2.8-.7 5.6-.3 8.5 1.3 2.9-1.6 5.7-2 8.5-1.3v12.2c-2.8-.6-5.6-.2-8.5 1.3-2.9-1.5-5.7-1.9-8.5-1.3z" />
+              <path d="M12 6.8v12.2" />
+            </svg>
+          </span>
+          <div>
+            <div class="el-brand-kicker">Quiet Folio</div>
+            <div class="el-brand-name">English Learning</div>
+          </div>
+        </div>
+
+        <nav class="el-nav" aria-label="Sections">
+          <button class="el-nav-item is-active" type="button" data-page="history">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+                <path d="M3.5 4.5v4.2h4.2" />
+                <path d="M12 7.8v4.6l3 1.8" />
+              </svg>
+            </span>
+            <span>History</span>
+          </button>
+          <button class="el-nav-item" type="button" data-page="learning">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3.8 3.8 8 12 12.2 20.2 8z" />
+                <path d="m3.8 12 8.2 4.2 8.2-4.2" />
+                <path d="m3.8 16 8.2 4.2 8.2-4.2" />
+              </svg>
+            </span>
+            <span>Learning</span>
+          </button>
+          <button class="el-nav-item" type="button" data-page="goal">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="8.2" />
+                <circle cx="12" cy="12" r="4.2" />
+                <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <span>Goal</span>
+          </button>
+          <button class="el-nav-item" type="button" data-page="dictionary">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.2 5.4c2.6-.6 5.2-.2 7.8 1.2 2.6-1.4 5.2-1.8 7.8-1.2v12.4c-2.6-.5-5.2-.1-7.8 1.3-2.6-1.4-5.2-1.8-7.8-1.3z" />
+                <path d="M12 6.6v12.5" />
+              </svg>
+            </span>
+            <span>Dictionary</span>
+          </button>
+          <button class="el-nav-item" type="button" data-page="pairing">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 7.5V4.2M15 7.5V4.2" />
+                <path d="M7 7.5h10v4.2a5 5 0 0 1-10 0z" />
+                <path d="M12 16.7v3.1" />
+              </svg>
+            </span>
+            <span>Pairing</span>
+          </button>
+        </nav>
+
+        <div class="el-side-spacer"></div>
+
+        <div class="el-side-status" id="side-status">
+          <span class="el-status-dot" id="side-status-dot"></span>
+          <span class="el-status-copy">
+            <b id="side-status-title">桥接检测中…</b>
+            <small id="side-status-sub">127.0.0.1</small>
+          </span>
+        </div>
+
+        <div class="el-side-foot">
+          <span class="el-version" id="app-version">v0.1.0</span>
+          <button class="el-settings-link" type="button" data-page="settings">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3.1" />
+                <path d="M19.4 13.3a7.6 7.6 0 0 0 0-2.6l1.6-1.2-1.8-3.1-1.9.8a7.7 7.7 0 0 0-2.2-1.3L14.8 4h-3.6l-.3 1.9a7.7 7.7 0 0 0-2.2 1.3l-1.9-.8-1.8 3.1L6.6 10.7a7.6 7.6 0 0 0 0 2.6L5 14.5l1.8 3.1 1.9-.8a7.7 7.7 0 0 0 2.2 1.3l.3 1.9h3.6l.3-1.9a7.7 7.7 0 0 0 2.2-1.3l1.9.8 1.8-3.1z" />
+              </svg>
+            </span>
+            <span>设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="stage el-stage">
+        <header class="el-topbar">
+          <div class="el-topbar-left">
+            <span class="el-top-dot"></span>
+            <span>Local workspace</span>
+            <i>·</i>
+            <span>数据保存在本机</span>
+          </div>
+          <div class="el-topbar-right">
+            <span id="topbar-bridge">桥接未检测</span>
+          </div>
+        </header>
+
+        <div class="stage-body el-body">
+          <div class="pages el-pages">
+            <!-- HISTORY -->
+            <section class="page is-active" id="page-history" data-page="history" role="tabpanel" aria-label="History">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Vocabulary log</p>
+                  <h2>History</h2>
+                  <p class="lede">Every word, phrase and sentence you looked up while reading — kept on this computer.</p>
+                </div>
+                <div class="page-head-meta" id="history-meta"></div>
+              </div>
+              <div class="toolbar el-history-toolbar" id="history-toolbar" hidden>
+                <label class="search">
+                  <span class="icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="10.8" cy="10.8" r="6.3" />
+                      <path d="m15.6 15.6 4.4 4.4" />
+                    </svg>
+                  </span>
+                  <input
+                    type="search"
+                    id="history-search"
+                    placeholder="Search words, phrases, sentences…"
+                    aria-label="Search vocabulary history"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </label>
+                <div class="chips" id="history-chips" role="group" aria-label="Filter history by type">
+                  <button class="chip is-active" type="button" data-filter="all" aria-pressed="true">All <span data-count="all">0</span></button>
+                  <button class="chip" type="button" data-filter="word" aria-pressed="false">Words <span data-count="word">0</span></button>
+                  <button class="chip" type="button" data-filter="phrase" aria-pressed="false">Phrases <span data-count="phrase">0</span></button>
+                  <button class="chip" type="button" data-filter="sentence" aria-pressed="false">Sentences <span data-count="sentence">0</span></button>
+                </div>
+                <span class="toolbar-note" id="history-count" aria-live="polite">0 entries</span>
+              </div>
+              <div class="history-layout" id="history-layout">
+                <div class="history-list" id="history-list" aria-live="polite" aria-busy="true">
+                  <div class="el-history-loading">正在读取 History…</div>
+                </div>
+                <aside class="history-detail" id="history-detail" aria-live="polite">
+                  <div class="detail-empty"><b>正在加载…</b><span>从本地数据库读取历史记录。</span></div>
+                </aside>
+              </div>
+            </section>
+
+            <!-- LEARNING -->
+            <section class="page" id="page-learning" data-page="learning" role="tabpanel" aria-label="Learning">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Today's ten</p>
+                  <h2>Learning</h2>
+                  <p class="lede">Ten words and phrases picked from your own reading — the most useful, idiomatic and relevant to your goal.</p>
+                </div>
+              </div>
+              <div class="el-panel el-placeholder">
+                <span class="el-placeholder-glyph">Aa</span>
+                <h3>每日学习卡</h3>
+                <p>每日 10 张学习卡、翻面复习与评分进度将在后续版本上线。现在可以先在 History 里查看已经积累的词条。</p>
+              </div>
+            </section>
+
+            <!-- GOAL -->
+            <section class="page" id="page-goal" data-page="goal" role="tabpanel" aria-label="Goal">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Learning profile</p>
+                  <h2>Goal</h2>
+                  <p class="lede">Tell the app what you want English for. It will steer explanations, examples and the daily cards.</p>
+                </div>
+              </div>
+              <div class="el-panel el-placeholder">
+                <span class="el-placeholder-glyph">◎</span>
+                <h3>学习目标</h3>
+                <p>学习目标的查看与编辑将在后续版本提供。旧版中保存的目标已经随本地数据一起保留。</p>
+              </div>
+            </section>
+
+            <!-- DICTIONARY -->
+            <section class="page" id="page-dictionary" data-page="dictionary" role="tabpanel" aria-label="Dictionary">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Local library</p>
+                  <h2>Dictionary</h2>
+                  <p class="lede">Dictionaries stay on this computer. Lookups are local, private and instant.</p>
+                </div>
+              </div>
+              <div class="el-panel el-placeholder">
+                <span class="el-placeholder-glyph">Aa</span>
+                <h3>本地词典</h3>
+                <p>词典详情与路径管理将在后续版本完善；本地词典查询能力已经随软件启动就绪。</p>
+              </div>
+            </section>
+
+            <!-- PAIRING -->
+            <section class="page" id="page-pairing" data-page="pairing" role="tabpanel" aria-label="Pairing">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Browser extension</p>
+                  <h2>Pairing</h2>
+                  <p class="lede">连接浏览器扩展与本地桥接。桥接只监听 127.0.0.1，不会把数据上传到云端。</p>
+                </div>
+                <span class="el-status-pill" id="pair-status-pill"><i></i><span id="pair-status-label">检测中</span></span>
+              </div>
+              <div class="el-pair-grid">
+                <article class="el-panel el-pair-main">
+                  <div class="el-panel-head">
+                    <h3>本地桥接</h3>
+                    <span class="pill" id="pair-health-pill">检测中</span>
+                  </div>
+                  <p class="el-panel-text" id="pair-summary">正在检测桥接状态…</p>
+                  <div class="el-kv"><span>Bridge URL</span><code id="pair-url">—</code></div>
+                  <div class="el-kv"><span>端口</span><code id="pair-port">—</code></div>
+                  <div class="el-kv"><span>监听地址</span><code>127.0.0.1</code></div>
+                  <div class="el-kv"><span>本地词典</span><span id="pair-dict">—</span></div>
+                  <div class="el-pair-actions">
+                    <button class="btn ghost" id="pair-refresh-btn" type="button">重新检测</button>
+                  </div>
+                </article>
+                <aside class="el-panel el-pair-side">
+                  <div class="el-kv-head">
+                    <span>配对 Token</span>
+                    <span class="pill mini">仅本机保存</span>
+                  </div>
+                  <div class="el-token-row">
+                    <code id="pair-token">••••••••••••••••••••••••••••••••</code>
+                    <button class="icon-btn" id="pair-token-toggle" type="button" aria-label="显示 Token">
+                      <span class="icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M2.5 12s3.5-6.2 9.5-6.2S21.5 12 21.5 12s-3.5 6.2-9.5 6.2S2.5 12 2.5 12z" />
+                          <circle cx="12" cy="12" r="2.7" />
+                        </svg>
+                      </span>
+                    </button>
+                    <button class="icon-btn" id="pair-token-copy" type="button" aria-label="复制 Token">
+                      <span class="icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+                          <path d="M15.5 8.5V6.2a1.7 1.7 0 0 0-1.7-1.7H6.2a1.7 1.7 0 0 0-1.7 1.7v7.6a1.7 1.7 0 0 0 1.7 1.7h2.3" />
+                        </svg>
+                      </span>
+                    </button>
+                  </div>
+                  <p class="el-note">
+                    在浏览器扩展的选项页填入上面的 Bridge URL 和 Token 即可配对。若提示“桥接未启动”，请确认软件正在运行。
+                  </p>
+                  <div class="el-pair-steps">
+                    <div class="el-step"><b>1</b><span>保持软件运行，桥接随软件一起启动</span></div>
+                    <div class="el-step"><b>2</b><span>打开扩展选项页，填入 Bridge URL 与 Token</span></div>
+                    <div class="el-step"><b>3</b><span>回到网页划选英文单词即可使用</span></div>
+                  </div>
+                </aside>
+              </div>
+            </section>
+
+            <!-- SETTINGS -->
+            <section class="page" id="page-settings" data-page="settings" role="tabpanel" aria-label="设置">
+              <div class="page-head">
+                <div>
+                  <p class="eyebrow">Preferences</p>
+                  <h2>设置</h2>
+                  <p class="lede">管理 AI 模型、本地数据与软件信息。</p>
+                </div>
+              </div>
+              <div class="el-settings-grid">
+                <nav class="el-settings-nav" aria-label="设置目录">
+                  <button class="el-settings-tab is-active" type="button" data-settings-tab="models">模型设置</button>
+                  <button class="el-settings-tab" type="button" data-settings-tab="data">数据</button>
+                  <button class="el-settings-tab" type="button" data-settings-tab="about">关于</button>
+                </nav>
+                <div class="el-settings-content">
+                  <section class="el-settings-panel is-active" data-settings-panel="models">
+                    <div class="el-panel">
+                      <h3>模型设置</h3>
+                      <p>模型供应商与默认模型设置将在后续版本提供，计划支持 OpenCode Go 以及多家兼容供应商。</p>
+                    </div>
+                  </section>
+                  <section class="el-settings-panel" data-settings-panel="data">
+                    <div class="el-panel">
+                      <h3>本地数据</h3>
+                      <div class="el-kv"><span>数据文件夹</span><code id="data-dir">—</code></div>
+                      <div class="el-kv"><span>数据库</span><code id="data-db">—</code></div>
+                      <div class="el-actions">
+                        <button class="btn ghost" id="open-data-btn" type="button">打开数据文件夹</button>
+                        <button class="btn ghost" id="backup-db-btn" type="button">备份数据库</button>
+                      </div>
+                      <div class="el-import-box">
+                        <div>
+                          <h4>从旧版 OpenCode 导入</h4>
+                          <p id="import-detect-text">正在检查旧版数据…</p>
+                        </div>
+                        <button class="btn primary" id="import-legacy-btn" type="button">导入旧版数据</button>
+                      </div>
+                      <p class="el-import-status" id="import-status" role="status"></p>
+                    </div>
+                  </section>
+                  <section class="el-settings-panel" data-settings-panel="about">
+                    <div class="el-panel">
+                      <h3>English Learning <span class="el-soft" id="about-version"></span></h3>
+                      <p>独立桌面软件，沿用 Quiet Folio 纸页风格。所有学习数据保存在本机，不上传云端。</p>
+                      <div class="el-kv"><span>Electron</span><code id="about-electron">—</code></div>
+                      <div class="el-kv"><span>Node</span><code id="about-node">—</code></div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+    <div class="el-toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

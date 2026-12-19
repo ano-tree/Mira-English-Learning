@@ -1,0 +1,17 @@
+{
+  "name": "english-learning-desktop",
+  "version": "0.15.0",
+  "private": true,
+  "type": "module",
+  "description": "English Learning standalone desktop app (Electron).",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.ts",
+    "import-legacy": "node scripts/import-legacy.mjs",
+    "spike": "electron spike/main.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

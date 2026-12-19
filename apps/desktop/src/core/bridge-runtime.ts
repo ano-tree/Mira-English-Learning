@@ -1,0 +1,95 @@
+import fs from "node:fs"
+import { randomBytes } from "node:crypto"
+import { startBridge } from "../../../../packages/plugin/src/core/bridge.ts"
+import { DEFAULT_BRIDGE_PORT } from "../../../../packages/plugin/src/core/constants.ts"
+import { Dictionary } from "../../../../packages/plugin/src/core/dictionary.ts"
+import { VocabService } from "../../../../packages/plugin/src/core/service.ts"
+import type { LocalDatabase } from "./db.ts"
+import type { Logger } from "./logger.ts"
+import { getSetting, setSetting } from "./repository.ts"
+import { SqliteKV } from "./sqlite-kv.ts"
+
+export interface AppBridgeHandle {
+  url: string
+  port: number
+  token: string
+  dictionaryAvailable: boolean
+  close: () => Promise<void>
+}
+
+export async function ensureBridgeToken(database: LocalDatabase): Promise<string> {
+  return database.write((db) => {
+    const existing = getSetting<string>(db, "bridgeToken")
+    if (typeof existing === "string" && existing.trim().length >= 16) return existing
+    const token = randomBytes(16).toString("hex")
+    setSetting(db, "bridgeToken", token)
+    return token
+  })
+}
+
+export async function startAppBridge(options: {
+  database: LocalDatabase
+  dictionaryPath: string
+  port?: number
+  logger?: Logger
+  onChange?: (reason: string) => void
+}): Promise<AppBridgeHandle> {
+  const { database, dictionaryPath, logger } = options
+  const token = await ensureBridgeToken(database)
+
+  let dictionary: Dictionary | undefined
+  if (fs.existsSync(dictionaryPath)) {
+    try {
+      dictionary = new Dictionary(dictionaryPath)
+    } catch (error) {
+      logger?.warn("local dictionary unavailable", { error: error instanceof Error ? error.message : String(error) })
+    }
+  } else {
+    logger?.warn("local dictionary file not found", { path: dictionaryPath })
+  }
+
+  const service = new VocabService({
+    kv: new SqliteKV(database),
+    dictionary,
+    generate: async () => {
+      throw new Error("AI provider is not configured yet.")
+    },
+  })
+  if (options.onChange) {
+    const onChange = options.onChange
+    service.onChange((reason) => {
+      try {
+        onChange(reason)
+      } catch {
+        // UI notification failures must never break a successful write.
+      }
+    })
+  }
+
+  const storedPort = await database.read((db) => getSetting<number>(db, "bridgePort"))
+  const preferredPort =
+    options.port !== undefined
+      ? options.port
+      : typeof storedPort === "number" && Number.isFinite(storedPort)
+        ? storedPort
+        : DEFAULT_BRIDGE_PORT
+
+  const handle = await startBridge({
+    service,
+    token,
+    port: preferredPort,
+    logger: (level, message, data) => {
+      const log = logger?.[level] ?? logger?.info
+      log?.(`bridge: ${message}`, data)
+    },
+  })
+
+  logger?.info("bridge started", { port: handle.port, dictionaryAvailable: Boolean(dictionary) })
+  return {
+    url: handle.url,
+    port: handle.port,
+    token,
+    dictionaryAvailable: Boolean(dictionary),
+    close: () => handle.close(),
+  }
+}
