@@ -80,7 +80,7 @@ async function callBridge({ method = "GET", path, body, timeoutMs = REQUEST_TIME
       ok: false,
       code: "BRIDGE_UNAVAILABLE",
       message:
-        "Cannot reach the OpenCode vocabulary bridge. Make sure OpenCode Desktop is running with the english-vocab plugin enabled.",
+        "无法连接 English Learning 本地桥接，请确认软件正在运行（桥接随软件启动）；若开启了网络代理，请把 127.0.0.1 和 localhost 加入代理直连名单（可在软件 Pairing 页面一键加入）。",
     }
   }
   if (target.base !== config.bridgeUrl) {
@@ -105,8 +105,8 @@ async function callBridge({ method = "GET", path, body, timeoutMs = REQUEST_TIME
       ok: false,
       code: timedOut ? "TIMEOUT" : "BRIDGE_UNAVAILABLE",
       message: timedOut
-        ? "The request timed out. The AI may still be working in the background — please try again in a moment."
-        : "Lost connection to the OpenCode vocabulary bridge. Check that OpenCode Desktop is still running.",
+        ? "请求超时，AI 可能仍在处理中，请稍后重试。"
+        : "与 English Learning 本地桥接的连接已断开，请确认软件仍在运行；若开启了网络代理，请检查 127.0.0.1 和 localhost 是否已加入直连名单。",
     }
   }
 
@@ -124,7 +124,7 @@ async function callBridge({ method = "GET", path, body, timeoutMs = REQUEST_TIME
     if (response.status === 401) {
       code = "UNAUTHORIZED"
       message =
-        "The bridge token is missing or incorrect. Open the extension options and paste the token from OpenCode → Vocabulary → connection info."
+        "配对 Token 缺失或不正确，请打开扩展选项页，从 English Learning 软件的 Pairing 页面复制正确 Token。"
     }
     return { ok: false, code, message, status: response.status }
   }
@@ -144,7 +144,7 @@ async function handleTest(input) {
       ok: false,
       code: "BRIDGE_UNAVAILABLE",
       message:
-        "Bridge not reachable. Start OpenCode Desktop, make sure the english-vocab plugin is enabled, and check the URL (default http://127.0.0.1:37821).",
+        "无法连接桥接。请确认 English Learning 软件正在运行（桥接随软件启动），并检查 Bridge URL（默认 http://127.0.0.1:37821）；若开启了网络代理，请把 127.0.0.1 和 localhost 加入代理直连名单（可在软件 Pairing 页面一键加入）。",
     }
   }
   if (target.base !== config.bridgeUrl) {

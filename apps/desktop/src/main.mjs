@@ -23,6 +23,8 @@ let providerSessionId = randomUUID()
 let mainWindow = null
 let legacyImportInFlight = false
 let historyNotifyTimer = null
+let systemProxy = null
+let proxyEnsureInFlight = false
 let shutdownComplete = false
 let shuttingDown = false
 
@@ -61,6 +63,32 @@ async function probeBridgeHealth(url) {
     return body?.ok === true && body?.name === "english-vocab-bridge"
   } catch {
     return false
+  }
+}
+
+function backupProxyOverride(oldOverride) {
+  try {
+    fs.mkdirSync(paths.backupsDir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+    const backupPath = path.join(paths.backupsDir, `system-proxy-override-${stamp}.json`)
+    fs.writeFileSync(
+      backupPath,
+      JSON.stringify(
+        {
+          registryKey: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+          valueName: "ProxyOverride",
+          proxyOverride: oldOverride,
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    )
+    return backupPath
+  } catch (error) {
+    logger?.warn("proxy override backup failed", { error: error instanceof Error ? error.message : String(error) })
+    return undefined
   }
 }
 
@@ -104,6 +132,11 @@ async function restartBridgeForDictionary(nextPath, reason) {
       dictionaryPath: activeDictionaryPath,
       logger,
       onChange: (changeReason) => notifyHistoryChanged(changeReason),
+      generate: (prompt) =>
+        core.aiRuntime.generateWithDefaultModel(
+          { database, secretStore, sessionId: providerSessionId, logger },
+          prompt,
+        ),
     })
     bridgeTokenCache = bridgeHandle.token
     bridgeError = null
@@ -268,6 +301,50 @@ function registerIpc() {
     if (!bridgeHandle?.token) return { ok: false, message: "桥接尚未启动。" }
     clipboard.writeText(bridgeHandle.token)
     return { ok: true }
+  })
+
+  ipcMain.handle("proxy:status", async () => {
+    try {
+      return { ok: true, status: systemProxy.getStatus() }
+    } catch (error) {
+      logger?.warn("system proxy status failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, status: null, message: "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。" }
+    }
+  })
+
+  ipcMain.handle("proxy:ensure-loopback-bypass", async () => {
+    if (proxyEnsureInFlight) {
+      return { ok: false, changed: false, addedTokens: [], message: "正在处理，请稍候。" }
+    }
+    proxyEnsureInFlight = true
+    try {
+      const result = systemProxy.ensureLoopbackBypass()
+      logger?.info("system proxy loopback bypass", {
+        ok: result.ok,
+        changed: result.changed,
+        addedTokens: result.addedTokens,
+        state: result.status?.state,
+        hasBackup: Boolean(result.backupPath),
+      })
+      return result
+    } catch (error) {
+      logger?.error("system proxy loopback bypass failed", { error: error instanceof Error ? error.message : String(error) })
+      let fallbackStatus = null
+      try {
+        fallbackStatus = systemProxy.getStatus()
+      } catch {
+        fallbackStatus = null
+      }
+      return {
+        ok: false,
+        changed: false,
+        addedTokens: [],
+        status: fallbackStatus,
+        message: "修改系统代理设置失败，请手动把 127.0.0.1 与 localhost 加入代理直连列表。",
+      }
+    } finally {
+      proxyEnsureInFlight = false
+    }
   })
 
   ipcMain.handle("data:backup", async () => {
@@ -604,6 +681,8 @@ async function boot() {
     loadCore("ai-adapter.ts"),
     loadCore("secrets.ts"),
     loadCore("port-check.ts"),
+    loadCore("ai-runtime.ts"),
+    loadCore("system-proxy.ts"),
   ])
   const [
     pathsModule,
@@ -619,6 +698,8 @@ async function boot() {
     aiAdapterModule,
     secretsModule,
     portCheckModule,
+    aiRuntimeModule,
+    systemProxyModule,
   ] = modules
 
   paths = pathsModule.ensureAppPaths()
@@ -634,6 +715,22 @@ async function boot() {
     decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted, "base64")),
   })
   if (!secretStore.isAvailable()) logger.warn("OS secure storage is not available; API keys cannot be saved")
+
+  systemProxy = new systemProxyModule.SystemProxyService(new systemProxyModule.WindowsProxyBackend(), {
+    backup: backupProxyOverride,
+  })
+  try {
+    const proxyStatus = systemProxy.getStatus()
+    logger.info("system proxy checked", {
+      state: proxyStatus.state,
+      proxyEnabled: proxyStatus.proxyEnabled,
+      needsLoopbackBypass: proxyStatus.needsLoopbackBypass,
+      pacConfigured: proxyStatus.pacConfigured,
+      supported: proxyStatus.supported,
+    })
+  } catch (error) {
+    logger.warn("system proxy check failed", { error: error instanceof Error ? error.message : String(error) })
+  }
 
   const storedDictionaryPath = await database.read((db) => repositoryModule.getSetting(db, "dictionaryPath"))
   activeDictionaryPath =
@@ -660,6 +757,11 @@ async function boot() {
       dictionaryPath: activeDictionaryPath,
       logger,
       onChange: (reason) => notifyHistoryChanged(reason),
+      generate: (prompt) =>
+        aiRuntimeModule.generateWithDefaultModel(
+          { database, secretStore, sessionId: providerSessionId, logger },
+          prompt,
+        ),
     })
     bridgeTokenCache = bridgeHandle.token
     bridgeError = null
@@ -687,6 +789,7 @@ async function boot() {
     dictionaryInfo: dictionaryInfoModule,
     providers: providersModule,
     aiAdapter: aiAdapterModule,
+    aiRuntime: aiRuntimeModule,
     bridgeRuntime: bridgeModule,
   }
 

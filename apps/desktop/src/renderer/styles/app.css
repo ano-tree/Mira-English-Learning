@@ -769,6 +769,39 @@ body.tpl-b2 .el-pair-actions {
   margin-top: 16px;
 }
 
+/* ---------- M5 (early): System proxy / loopback bypass ---------- */
+body.tpl-b2 .el-proxy-panel {
+  margin-top: 20px;
+}
+
+body.tpl-b2 .el-proxy-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+
+body.tpl-b2 .el-proxy-warning {
+  margin-top: 12px;
+}
+
+body.tpl-b2 .el-proxy-panel .el-note {
+  margin-top: 10px;
+}
+
+body.tpl-b2 .el-proxy-panel .el-pair-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+body.tpl-b2 .el-proxy-panel .el-import-status {
+  margin-top: 0;
+  min-height: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  flex: 1 1 220px;
+}
+
 /* ---------- Settings ---------- */
 body.tpl-b2 .el-settings-grid {
   display: grid;
@@ -916,6 +949,10 @@ body.tpl-b2 .el-toast {
   body.tpl-b2 .el-pair-grid {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 0.85fr);
     gap: 18px;
+  }
+
+  body.tpl-b2 .el-proxy-kv-grid {
+    grid-template-columns: minmax(282px, 0.95fr) minmax(0, 1.25fr);
   }
 }
 

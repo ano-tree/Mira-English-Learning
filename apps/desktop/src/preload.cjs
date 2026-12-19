@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("englishLearning", {
   pairingStatus: () => ipcRenderer.invoke("pairing:status"),
   pairingRevealToken: () => ipcRenderer.invoke("pairing:reveal-token"),
   pairingCopyToken: () => ipcRenderer.invoke("pairing:copy-token"),
+  proxyStatus: () => ipcRenderer.invoke("proxy:status"),
+  proxyEnsureLoopbackBypass: () => ipcRenderer.invoke("proxy:ensure-loopback-bypass"),
   openDataFolder: () => ipcRenderer.invoke("app:open-data-folder"),
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
   backupDatabase: () => ipcRenderer.invoke("data:backup"),

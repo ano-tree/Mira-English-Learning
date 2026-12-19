@@ -687,7 +687,7 @@
     temp.innerHTML = ICONS.check
     saved.appendChild(temp.firstElementChild)
     const suffix = dictionarySource ? ` · ${DICTIONARY_LABELS[dictionarySource] || "词典"}` : ""
-    saved.appendChild(document.createTextNode(`Saved to Vocabulary${suffix}`))
+    saved.appendChild(document.createTextNode(`Saved to English Learning${suffix}`))
     els.result.appendChild(saved)
   }
 

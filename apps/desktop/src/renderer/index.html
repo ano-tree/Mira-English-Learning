@@ -345,6 +345,28 @@
                   </div>
                 </aside>
               </div>
+              <article class="el-panel el-proxy-panel" id="proxy-panel">
+                <div class="el-panel-head">
+                  <h3>网络代理与本机直连</h3>
+                  <span class="pill" id="proxy-status-pill">检测中</span>
+                </div>
+                <p class="el-panel-text" id="proxy-summary">正在检查 Windows 系统代理设置…</p>
+                <div class="el-proxy-kv-grid">
+                  <div class="el-kv"><span>系统代理</span><span id="proxy-server">—</span></div>
+                  <div class="el-kv"><span>本机直连（127.0.0.1 / localhost）</span><span id="proxy-loopback">—</span></div>
+                </div>
+                <div class="el-port-warning el-proxy-warning" id="proxy-warning" hidden>
+                  <b>可能连不上扩展</b>
+                  <span id="proxy-warning-text"></span>
+                </div>
+                <p class="el-note" id="proxy-tip">
+                  扩展与软件之间只走本机 127.0.0.1，不需要经过代理。这里只检查 Windows 的“不使用代理”名单，不会修改你的代理服务器、节点或其它规则。
+                </p>
+                <div class="el-pair-actions">
+                  <button class="btn ghost" id="proxy-fix-btn" type="button" hidden>确保本机直连</button>
+                  <span class="el-import-status" id="proxy-action-status" role="status"></span>
+                </div>
+              </article>
             </section>
 
             <!-- SETTINGS -->

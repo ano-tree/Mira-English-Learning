@@ -207,32 +207,44 @@ function startPageServer() {
 // Helpers
 // ---------------------------------------------------------------------------
 async function dragSelect(page, needle) {
-  const rect = await page.evaluate((needle) => {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-    let node
-    while ((node = walker.nextNode())) {
-      const index = node.textContent.indexOf(needle)
-      if (index >= 0) {
-        const range = document.createRange()
-        range.setStart(node, index)
-        range.setEnd(node, index + needle.length)
-        const r = range.getBoundingClientRect()
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+  const expected = needle.replace(/\s+/g, " ").trim()
+  let last = ""
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const rect = await page.evaluate((needle) => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      let node
+      while ((node = walker.nextNode())) {
+        const index = node.textContent.indexOf(needle)
+        if (index >= 0) {
+          const range = document.createRange()
+          range.setStart(node, index)
+          range.setEnd(node, index + needle.length)
+          const r = range.getBoundingClientRect()
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
+        }
       }
+      return null
+    }, needle)
+    if (!rect) throw new Error(`text not found: ${needle}`)
+    assert.ok(rect.top > 60 && rect.bottom < 740, `target "${needle}" should be comfortably in viewport, got top=${rect.top}`)
+    const y = rect.top + rect.height / 2
+    await page.mouse.move(rect.left - 3, y)
+    await page.waitForTimeout(50)
+    await page.mouse.down()
+    await page.waitForTimeout(70)
+    for (let i = 1; i <= 16; i += 1) {
+      await page.mouse.move(rect.left - 3 + ((rect.width + 6) * i) / 16, y)
+      await page.waitForTimeout(16)
     }
-    return null
-  }, needle)
-  if (!rect) throw new Error(`text not found: ${needle}`)
-  assert.ok(rect.top > 60 && rect.bottom < 740, `target "${needle}" should be comfortably in viewport, got top=${rect.top}`)
-  const y = rect.top + rect.height / 2
-  await page.mouse.move(rect.left - 2, y)
-  await page.mouse.down()
-  await page.mouse.move(rect.left + 2, y, { steps: 3 })
-  await page.mouse.move(rect.right - 2, y, { steps: 10 })
-  await page.mouse.move(rect.right + 2, y, { steps: 2 })
-  await page.mouse.up()
-  await page.waitForTimeout(180)
-  return rect
+    await page.waitForTimeout(70)
+    await page.mouse.up()
+    await page.waitForTimeout(230)
+    last = await page.evaluate(() => (window.getSelection()?.toString() || "").replace(/\s+/g, " ").trim())
+    if (last === expected) return rect
+    await page.mouse.click(18, 770)
+    await page.waitForTimeout(120)
+  }
+  throw new Error(`dragSelect mismatch for "${needle}", got "${last}"`)
 }
 
 const toolbar = (page) => page.locator("#english-vocab-host .ev-toolbar")
@@ -491,7 +503,7 @@ try {
   })
   assert.equal(defsStyle.listStyleType, "none", "UI-001: sense definitions must not show bullet markers")
   assert.equal(defsStyle.paddingLeft, "0px", "UI-001: no leftover marker indentation")
-  assert.match(await page.locator("#english-vocab-host .ev-result .ev-saved").textContent(), /Saved to Vocabulary · 牛津高阶/)
+  assert.match(await page.locator("#english-vocab-host .ev-result .ev-saved").textContent(), /Saved to English Learning · 牛津高阶/)
   await page.screenshot({ path: path.join(shotDir, "07-dictionary-alias.png") })
   results.push("UI-001/UI-002: dictionary alias card has no sense bullets and hides the base-form hint")
 

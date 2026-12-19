@@ -22,6 +22,8 @@ const state = {
   historyStale: false,
   searchTimer: null,
   pairing: null,
+  proxy: null,
+  proxyBusy: false,
   legacy: null,
   tokenVisible: false,
   revealedToken: null,
@@ -709,9 +711,115 @@ function renderPairing(pairing) {
   }
 }
 
+function renderProxy(response) {
+  const status = response?.status || null
+  state.proxy = status
+  const pill = $("#proxy-status-pill")
+  const summary = $("#proxy-summary")
+  const server = $("#proxy-server")
+  const loopback = $("#proxy-loopback")
+  const warning = $("#proxy-warning")
+  const warningText = $("#proxy-warning-text")
+  const tip = $("#proxy-tip")
+  const fixBtn = $("#proxy-fix-btn")
+  const defaultTip =
+    "扩展与软件之间只走本机 127.0.0.1，不需要经过代理。这里只检查 Windows 的“不使用代理”名单，不会修改你的代理服务器、节点或其它规则。若开启代理后扩展仍连不上，请检查代理软件是否启用了 TUN/增强模式，并在其中把 127.0.0.1 设为直连，然后重启 Edge。"
+  const envNote = status?.envProxyConfigured
+    ? " 检测到环境变量代理；若从命令行启动浏览器，请确认 NO_PROXY 包含 127.0.0.1 和 localhost。"
+    : ""
+  if (pill) pill.className = "pill"
+  if (warning) warning.hidden = true
+  if (warningText) warningText.textContent = ""
+  if (tip) tip.textContent = defaultTip + envNote
+  if (fixBtn) fixBtn.hidden = true
+
+  if (!response?.ok || !status) {
+    if (pill) {
+      pill.className = "pill warn"
+      pill.textContent = "读取失败"
+    }
+    if (summary) summary.textContent = response?.message || "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。"
+    if (server) server.textContent = "—"
+    if (loopback) loopback.textContent = "—"
+    return
+  }
+
+  const serverText = status.proxyServer ? `（${status.proxyServer}）` : ""
+  const missingText = (status.missingTokens || []).join(" / ") || "127.0.0.1 / localhost"
+  const showFix = (label) => {
+    if (!fixBtn) return
+    fixBtn.hidden = false
+    fixBtn.disabled = Boolean(state.proxyBusy)
+    fixBtn.textContent = state.proxyBusy ? "正在处理…" : label
+  }
+
+  if (status.state === "unsupported") {
+    if (pill) {
+      pill.className = "pill warn"
+      pill.textContent = "无法检测"
+    }
+    if (summary) summary.textContent = "当前系统不支持自动检查 Windows 代理直连名单；如使用代理，请手动把 127.0.0.1 和 localhost 加入代理绕过列表。"
+    if (server) server.textContent = "—"
+    if (loopback) loopback.textContent = "—"
+    return
+  }
+
+  if (status.state === "off") {
+    if (pill) pill.textContent = "未开启"
+    if (summary) summary.textContent = "当前未检测到 Windows 系统代理开启；浏览器扩展访问本机软件会直接连接，无需绕过代理。"
+    if (server) server.textContent = "未开启"
+    if (loopback) loopback.textContent = "无需设置"
+    return
+  }
+
+  if (status.state === "pac") {
+    if (pill) {
+      pill.className = "pill warn"
+      pill.textContent = "需手动确认"
+    }
+    if (summary) summary.textContent = "检测到 Windows 自动代理脚本（PAC）。需要确认脚本对 127.0.0.1 和 localhost 返回直连（DIRECT），否则扩展的本机请求可能被代理接管。"
+    if (server) server.textContent = "自动代理脚本（PAC）"
+    if (loopback) loopback.textContent = "无法自动确认"
+    if (warning) warning.hidden = false
+    if (warningText) warningText.textContent = "请在代理软件或 PAC 脚本中把 127.0.0.1 和 localhost 设为直连（DIRECT），然后重启 Edge 再测试扩展连接。"
+    return
+  }
+
+  if (status.state === "missing") {
+    if (pill) {
+      pill.className = "pill warn"
+      pill.textContent = "需要放行"
+    }
+    if (summary) summary.textContent = `Windows 系统代理已开启${serverText}，但本机直连名单缺少 ${missingText}，浏览器扩展访问本机软件的请求可能被代理拦截。`
+    if (server) server.textContent = status.proxyServer || "已开启"
+    if (loopback) loopback.textContent = `缺少 ${missingText}`
+    if (warning) warning.hidden = false
+    if (warningText) warningText.textContent = "点击“加入本机直连白名单”只会把 127.0.0.1 和 localhost 追加到 Windows 的“不使用代理”名单，不会修改代理服务器、节点或其它规则；修改前会自动备份原设置。"
+    showFix("加入本机直连白名单")
+    return
+  }
+
+  if (pill) {
+    pill.className = "pill good"
+    pill.textContent = "已直连"
+  }
+  if (summary) summary.textContent = `Windows 系统代理已开启${serverText}，127.0.0.1 和 localhost 已在本机直连名单中。扩展访问本机软件无需经过代理。`
+  if (server) server.textContent = status.proxyServer || "已开启"
+  if (loopback) loopback.textContent = "已放行"
+  showFix("重新确保本机直连")
+}
+
 async function refreshPairing() {
-  const pairing = await api.pairingStatus()
+  const [pairing, proxyResponse] = await Promise.all([
+    api.pairingStatus(),
+    api.proxyStatus().catch(() => ({
+      ok: false,
+      status: null,
+      message: "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。",
+    })),
+  ])
   renderPairing(pairing)
+  renderProxy(proxyResponse)
 }
 
 function renderLegacyDetect(legacy) {
@@ -2074,8 +2182,30 @@ function wireEvents() {
   })
 
   $("#pair-refresh-btn")?.addEventListener("click", async () => {
+    setStatusText($("#proxy-action-status"), "", "")
     await refreshPairing()
-    toast("已重新检测桥接状态")
+    toast("已重新检测桥接与代理状态")
+  })
+  $("#proxy-fix-btn")?.addEventListener("click", async () => {
+    if (state.proxyBusy) return
+    state.proxyBusy = true
+    renderProxy({ ok: true, status: state.proxy })
+    const statusEl = $("#proxy-action-status")
+    setStatusText(statusEl, "正在检查并写入系统代理直连名单…", "")
+    try {
+      const result = await api.proxyEnsureLoopbackBypass()
+      state.proxyBusy = false
+      const nextStatus = result?.status || state.proxy
+      renderProxy({ ok: result?.ok !== false, status: nextStatus })
+      setStatusText(statusEl, result?.message || (result?.ok ? "已处理完成。" : "修改失败。"), result?.ok ? "ok" : "error")
+      toast(result?.message || (result?.ok ? "已处理完成" : "修改失败"))
+    } catch (error) {
+      state.proxyBusy = false
+      renderProxy({ ok: true, status: state.proxy })
+      const message = "修改系统代理设置失败，请手动把 127.0.0.1 与 localhost 加入代理直连列表。"
+      setStatusText(statusEl, message, "error")
+      toast(message)
+    }
   })
   $("#pair-token-toggle")?.addEventListener("click", async () => {
     if (!state.pairing?.tokenAvailable) {
@@ -2174,6 +2304,8 @@ async function boot() {
   await refreshPairing()
   if (bootstrap.portConflict?.occupied) {
     toast(`端口 ${bootstrap.portConflict.port} 被占用，桥接已自动改用端口 ${bootstrap.bridge?.port ?? ""}`)
+  } else if (state.proxy?.needsLoopbackBypass) {
+    toast("系统代理尚未放行本机地址，请到 Pairing 页面加入直连白名单")
   }
 }
 

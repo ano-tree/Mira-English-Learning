@@ -2,6 +2,8 @@ import fs from "node:fs"
 import { randomBytes } from "node:crypto"
 import { startBridge } from "../../../../packages/plugin/src/core/bridge.ts"
 import { DEFAULT_BRIDGE_PORT } from "../../../../packages/plugin/src/core/constants.ts"
+import { ServiceError } from "../../../../packages/plugin/src/core/service.ts"
+import { APP_VERSION } from "./paths.ts"
 import { Dictionary } from "../../../../packages/plugin/src/core/dictionary.ts"
 import { VocabService } from "../../../../packages/plugin/src/core/service.ts"
 import type { LocalDatabase } from "./db.ts"
@@ -33,6 +35,7 @@ export async function startAppBridge(options: {
   port?: number
   logger?: Logger
   onChange?: (reason: string) => void
+  generate?: (prompt: string) => Promise<string>
 }): Promise<AppBridgeHandle> {
   const { database, dictionaryPath, logger } = options
   const token = await ensureBridgeToken(database)
@@ -48,12 +51,19 @@ export async function startAppBridge(options: {
     logger?.warn("local dictionary file not found", { path: dictionaryPath })
   }
 
+  const generate =
+    options.generate ??
+    (async () => {
+      throw new ServiceError(
+        "AI_NOT_CONFIGURED",
+        "尚未设置默认模型，请在 设置 → 模型设置 中添加供应商并选择默认模型。",
+        400,
+      )
+    })
   const service = new VocabService({
     kv: new SqliteKV(database),
     dictionary,
-    generate: async () => {
-      throw new Error("AI provider is not configured yet.")
-    },
+    generate,
   })
   if (options.onChange) {
     const onChange = options.onChange
@@ -78,6 +88,7 @@ export async function startAppBridge(options: {
     service,
     token,
     port: preferredPort,
+    version: APP_VERSION,
     logger: (level, message, data) => {
       const log = logger?.[level] ?? logger?.info
       log?.(`bridge: ${message}`, data)
