@@ -6,13 +6,14 @@ import type { DictionarySource, Example, Phonetic, Sense, TextType } from "./typ
 
 export type DictionaryMatch = "exact" | "alias" | "morphology"
 
-export const DICTIONARY_LABELS: Record<DictionarySource, string> = {
+export const DICTIONARY_LABELS: Record<string, string> = {
   oald: "牛津高阶",
   merriam: "韦氏高阶",
 }
 
 export interface DictionaryHit {
   source: DictionarySource
+  sourceLabel?: string
   headword: string
   phonetic?: Phonetic
   senses: Sense[]

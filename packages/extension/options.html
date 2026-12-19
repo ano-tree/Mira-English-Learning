@@ -12,16 +12,12 @@
         <div class="mark" aria-hidden="true">Aa</div>
         <div>
           <h1>English Vocab <span>for English Learning</span></h1>
-          <p class="sub">在网页里划词即查，翻译、讲解和追问自动存入 English Learning 软件的本地历史。</p>
         </div>
       </header>
 
       <section class="card">
         <div class="card-head">
-          <div>
-            <h2>连接 English Learning</h2>
-            <p>扩展通过本机 127.0.0.1 的桥接服务调用 English Learning 软件里设置的默认模型，不会把 API key 存在扩展里。</p>
-          </div>
+          <h2>连接 English Learning</h2>
           <span id="status-pill" class="pill pill-idle">未检测</span>
         </div>
 
@@ -31,9 +27,9 @@
         </div>
 
         <div class="field">
-          <label for="token">Pairing token</label>
+          <label for="token">Pairing Token</label>
           <div class="token-row">
-            <input id="token" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴 English Learning 软件 Pairing 页里的配对 token" />
+            <input id="token" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴 Pairing 页面里的 Token" />
             <button id="toggle-token" class="btn ghost" type="button">显示</button>
           </div>
         </div>
@@ -44,18 +40,8 @@
         </div>
       </section>
 
-      <section class="card steps">
-        <h2>怎么配对</h2>
-        <ol>
-          <li>确保 <strong>English Learning</strong> 软件正在运行（本地桥接随软件一起启动）。如果之前配对过旧版 OpenCode 插件，请改用本软件的地址与 Token 重新配对。</li>
-          <li>在软件左侧打开 <strong>Pairing</strong> 页面，点眼睛显示 Token，复制上面的 <strong>Bridge URL</strong> 与 <strong>Token</strong>，粘贴到输入框。</li>
-          <li>点击“保存并测试连接”。之后在任意网页拖选英文文本，就会出现操作卡片。</li>
-        </ol>
-        <p class="tip">提示：如果开启了网络代理后提示“桥接未启动”，请把 <strong>127.0.0.1</strong> 和 <strong>localhost</strong> 加入代理直连/绕过列表；也可以在 English Learning 软件的 <strong>Pairing</strong> 页面点击“加入本机直连白名单”。如果浏览器里还装有其他划词扩展，或 Edge 开启了“迷你菜单”，请关掉它们，避免两个浮层同时出现。右上角的扩展图标也可以重新打开这个页面。</p>
-      </section>
-
       <footer class="foot">
-        <span>本地优先 · 词典优先翻译 · 历史保存在 English Learning 软件的本地数据库中 · v0.20.0</span>
+        <span>v0.20.1</span>
         <span>Chrome / Edge (Manifest V3)</span>
       </footer>
     </main>

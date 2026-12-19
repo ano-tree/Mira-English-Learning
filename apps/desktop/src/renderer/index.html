@@ -82,16 +82,8 @@
 
         <div class="el-side-spacer"></div>
 
-        <div class="el-side-status" id="side-status">
-          <span class="el-status-dot" id="side-status-dot"></span>
-          <span class="el-status-copy">
-            <b id="side-status-title">桥接检测中…</b>
-            <small id="side-status-sub">127.0.0.1</small>
-          </span>
-        </div>
-
         <div class="el-side-foot">
-          <span class="el-version" id="app-version">v0.1.0</span>
+          <span class="el-version" id="app-version">v0.20.1</span>
           <button class="el-settings-link" type="button" data-page="settings">
             <span class="icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -105,27 +97,13 @@
       </aside>
 
       <main class="stage el-stage">
-        <header class="el-topbar">
-          <div class="el-topbar-left">
-            <span class="el-top-dot"></span>
-            <span>Local workspace</span>
-            <i>·</i>
-            <span>数据保存在本机</span>
-          </div>
-          <div class="el-topbar-right">
-            <span id="topbar-bridge">桥接未检测</span>
-          </div>
-        </header>
-
         <div class="stage-body el-body">
           <div class="pages el-pages">
             <!-- HISTORY -->
             <section class="page is-active" id="page-history" data-page="history" role="tabpanel" aria-label="History">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Vocabulary log</p>
                   <h2>History</h2>
-                  <p class="lede">Every word, phrase and sentence you looked up while reading — kept on this computer.</p>
                 </div>
                 <div class="page-head-meta" id="history-meta"></div>
               </div>
@@ -168,15 +146,12 @@
             <section class="page" id="page-learning" data-page="learning" role="tabpanel" aria-label="Learning">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Today's ten</p>
                   <h2>Learning</h2>
-                  <p class="lede">Ten words and phrases picked from your own reading — the most useful, idiomatic and relevant to your goal.</p>
                 </div>
               </div>
               <div class="el-panel el-placeholder">
                 <span class="el-placeholder-glyph">Aa</span>
-                <h3>每日学习卡</h3>
-                <p>每日 10 张学习卡、翻面复习与评分进度将在后续版本上线。现在可以先在 History 里查看已经积累的词条。</p>
+                <h3>即将推出</h3>
               </div>
             </section>
 
@@ -184,17 +159,13 @@
             <section class="page" id="page-goal" data-page="goal" role="tabpanel" aria-label="Goal">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Learning profile</p>
                   <h2>Goal</h2>
-                  <p class="lede">Tell the app what you want English for. It will steer explanations, examples and the daily cards.</p>
                 </div>
-                <div class="page-head-meta"><span class="pill soft">Profile</span></div>
               </div>
               <div class="goal-layout">
                 <div class="goal-card">
                   <div class="goal-card-head">
                     <label class="goal-label" for="goal-text">My English goal</label>
-                    <span class="pill mini">Used by AI</span>
                   </div>
                   <textarea
                     id="goal-text"
@@ -209,19 +180,9 @@
                   </div>
                   <p class="el-goal-status" id="goal-save-status" role="status"></p>
                 </div>
-                <aside class="goal-aside">
-                  <div class="goal-value">
-                    <h3>What your goal changes</h3>
-                    <ul class="value-list">
-                      <li><span class="value-dot"></span><div><b>Daily 10 picks</b><small>优先挑选与你阅读方向相关的词和短语。</small></div></li>
-                      <li><span class="value-dot"></span><div><b>Explain style</b><small>讲解与例句会贴近你的真实使用场景。</small></div></li>
-                      <li><span class="value-dot"></span><div><b>Card examples</b><small>学习卡会尽量使用你遇到该词的上下文。</small></div></li>
-                    </ul>
-                  </div>
-                </aside>
               </div>
               <div class="goal-suggest">
-                <div class="suggest-label">不知道怎么写？从下面的模板开始（点击后可继续修改）</div>
+                <div class="suggest-label">模板</div>
                 <div class="suggestions">
                   <button class="suggestion" type="button" data-goal-template="能顺畅阅读英文技术文档，不再逐句翻译。">
                     <span class="icon" aria-hidden="true">
@@ -249,12 +210,7 @@
             <section class="page" id="page-dictionary" data-page="dictionary" role="tabpanel" aria-label="Dictionary">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Local library</p>
                   <h2>Dictionary</h2>
-                  <p class="lede">Dictionaries stay on this computer. Lookups are local, private and instant.</p>
-                </div>
-                <div class="page-head-meta">
-                  <span class="el-status-pill" id="dict-status-pill"><i></i><span id="dict-status-label">检测中</span></span>
                 </div>
               </div>
               <div class="dict-stats" id="dict-stats">
@@ -265,18 +221,15 @@
               </div>
               <div class="dict-grid" id="dict-grid"></div>
               <div class="el-panel el-dict-manage">
-                <div class="el-panel-head">
-                  <h3>词典管理</h3>
-                  <span class="pill" id="dict-path-pill">本地词典</span>
-                </div>
-                <div class="el-kv"><span>数据库路径</span><code id="dict-path">—</code></div>
-                <div class="el-kv"><span>状态</span><span id="dict-state-text">—</span></div>
-                <p class="el-note">替换词典数据库前建议先备份原文件。若从 MDX 重新导入，当前版本先提示手动替换数据库文件（自动 MDX 导入将在后续版本提供）。词典仅在本地只读查询，不会上传。</p>
-                <div class="el-actions">
-                  <button class="btn ghost" id="dict-recheck-btn" type="button">重新检测</button>
-                  <button class="btn ghost" id="dict-open-folder-btn" type="button">打开词典文件夹</button>
-                  <button class="btn ghost" id="dict-choose-path-btn" type="button">选择词典数据库…</button>
-                  <button class="btn subtle" id="dict-reset-path-btn" type="button">恢复默认路径</button>
+                <div class="el-dict-path-row">
+                  <div class="el-dict-path-copy">
+                    <span class="el-dict-path-label">默认词典路径</span>
+                    <code id="dict-path">—</code>
+                  </div>
+                  <div class="el-dict-path-actions">
+                    <button class="btn ghost" id="dict-choose-path-btn" type="button">修改默认路径</button>
+                    <button class="btn subtle" id="dict-reset-path-btn" type="button" hidden>恢复默认</button>
+                  </div>
                 </div>
                 <p class="el-import-status" id="dict-action-status" role="status"></p>
               </div>
@@ -286,14 +239,12 @@
             <section class="page" id="page-pairing" data-page="pairing" role="tabpanel" aria-label="Pairing">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Browser extension</p>
                   <h2>Pairing</h2>
-                  <p class="lede">连接浏览器扩展与本地桥接。桥接只监听 127.0.0.1，不会把数据上传到云端。</p>
                 </div>
                 <span class="el-status-pill" id="pair-status-pill"><i></i><span id="pair-status-label">检测中</span></span>
               </div>
               <div class="el-port-warning" id="port-warning" hidden>
-                <b>端口被占用</b>
+                <b>端口已切换</b>
                 <span id="port-warning-text"></span>
               </div>
               <div class="el-pair-grid">
@@ -302,11 +253,24 @@
                     <h3>本地桥接</h3>
                     <span class="pill" id="pair-health-pill">检测中</span>
                   </div>
-                  <p class="el-panel-text" id="pair-summary">正在检测桥接状态…</p>
-                  <div class="el-kv"><span>Bridge URL</span><code id="pair-url">—</code></div>
+                  <div class="el-kv">
+                    <span>Bridge URL</span>
+                    <span class="el-kv-inline">
+                      <code id="pair-url">—</code>
+                      <button class="icon-btn el-inline-copy" id="pair-url-copy" type="button" aria-label="复制 Bridge URL">
+                        <span class="icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+                            <path d="M15.5 8.5V6.2a1.7 1.7 0 0 0-1.7-1.7H6.2a1.7 1.7 0 0 0-1.7 1.7v7.6a1.7 1.7 0 0 0 1.7 1.7h2.3" />
+                          </svg>
+                        </span>
+                      </button>
+                    </span>
+                  </div>
                   <div class="el-kv"><span>端口</span><code id="pair-port">—</code></div>
                   <div class="el-kv"><span>监听地址</span><code>127.0.0.1</code></div>
                   <div class="el-kv"><span>本地词典</span><span id="pair-dict">—</span></div>
+                  <div class="el-kv"><span>扩展活动</span><span id="pair-activity">—</span></div>
                   <div class="el-pair-actions">
                     <button class="btn ghost" id="pair-refresh-btn" type="button">重新检测</button>
                   </div>
@@ -314,7 +278,7 @@
                 <aside class="el-panel el-pair-side">
                   <div class="el-kv-head">
                     <span>配对 Token</span>
-                    <span class="pill mini">仅本机保存</span>
+                    <span class="pill mini" id="pair-token-pill">仅本机保存</span>
                   </div>
                   <div class="el-token-row">
                     <code id="pair-token">••••••••••••••••••••••••••••••••</code>
@@ -335,37 +299,32 @@
                       </span>
                     </button>
                   </div>
-                  <p class="el-note">
-                    在浏览器扩展的选项页填入上面的 Bridge URL 和 Token 即可配对。若提示“桥接未启动”，请确认软件正在运行。
-                  </p>
+                  <div class="el-token-actions">
+                    <button class="btn subtle" id="pair-token-rotate" type="button">重新生成 Token</button>
+                    <span class="el-import-status" id="pair-token-status" role="status"></span>
+                  </div>
                   <div class="el-pair-steps">
-                    <div class="el-step"><b>1</b><span>保持软件运行，桥接随软件一起启动</span></div>
-                    <div class="el-step"><b>2</b><span>打开扩展选项页，填入 Bridge URL 与 Token</span></div>
-                    <div class="el-step"><b>3</b><span>回到网页划选英文单词即可使用</span></div>
+                    <div class="el-step"><b>1</b><span>保持软件运行，桥接随软件启动</span></div>
+                    <div class="el-step"><b>2</b><span>在扩展选项页填入 Bridge URL 与 Token，保存并测试连接</span></div>
+                    <div class="el-step"><b>3</b><span>旧网页刷新后再划词；端口或 Token 变化后重新配对</span></div>
                   </div>
                 </aside>
               </div>
               <article class="el-panel el-proxy-panel" id="proxy-panel">
-                <div class="el-panel-head">
-                  <h3>网络代理与本机直连</h3>
-                  <span class="pill" id="proxy-status-pill">检测中</span>
-                </div>
-                <p class="el-panel-text" id="proxy-summary">正在检查 Windows 系统代理设置…</p>
-                <div class="el-proxy-kv-grid">
-                  <div class="el-kv"><span>系统代理</span><span id="proxy-server">—</span></div>
-                  <div class="el-kv"><span>本机直连（127.0.0.1 / localhost）</span><span id="proxy-loopback">—</span></div>
+                <div class="el-proxy-row">
+                  <div class="el-proxy-copy">
+                    <h3>网络代理</h3>
+                    <span id="proxy-detail">检测中</span>
+                  </div>
+                  <div class="el-proxy-actions">
+                    <span class="pill" id="proxy-status-pill">检测中</span>
+                    <button class="btn ghost" id="proxy-fix-btn" type="button" hidden>确保本机直连</button>
+                  </div>
                 </div>
                 <div class="el-port-warning el-proxy-warning" id="proxy-warning" hidden>
-                  <b>可能连不上扩展</b>
                   <span id="proxy-warning-text"></span>
                 </div>
-                <p class="el-note" id="proxy-tip">
-                  扩展与软件之间只走本机 127.0.0.1，不需要经过代理。这里只检查 Windows 的“不使用代理”名单，不会修改你的代理服务器、节点或其它规则。
-                </p>
-                <div class="el-pair-actions">
-                  <button class="btn ghost" id="proxy-fix-btn" type="button" hidden>确保本机直连</button>
-                  <span class="el-import-status" id="proxy-action-status" role="status"></span>
-                </div>
+                <p class="el-import-status" id="proxy-action-status" role="status"></p>
               </article>
             </section>
 
@@ -373,9 +332,7 @@
             <section class="page" id="page-settings" data-page="settings" role="tabpanel" aria-label="设置">
               <div class="page-head">
                 <div>
-                  <p class="eyebrow">Preferences</p>
                   <h2>设置</h2>
-                  <p class="lede">管理 AI 模型、本地数据与软件信息。</p>
                 </div>
               </div>
               <div class="el-settings-grid">
@@ -390,7 +347,6 @@
                       <div class="el-default-model">
                         <label for="default-model-select">默认模型</label>
                         <select id="default-model-select" aria-label="默认模型"></select>
-                        <span class="el-default-hint" id="default-model-hint">供 Explain / Ask / Learning / AI 翻译兜底使用</span>
                       </div>
                       <div class="el-models-actions">
                         <button class="btn ghost" id="models-refresh-btn" type="button">刷新</button>
@@ -425,7 +381,6 @@
                   <section class="el-settings-panel" data-settings-panel="about">
                     <div class="el-panel">
                       <h3>English Learning <span class="el-soft" id="about-version"></span></h3>
-                      <p>独立桌面软件，沿用 Quiet Folio 纸页风格。所有学习数据保存在本机，不上传云端。</p>
                       <div class="el-kv"><span>Electron</span><code id="about-electron">—</code></div>
                       <div class="el-kv"><span>Node</span><code id="about-node">—</code></div>
                     </div>
@@ -438,6 +393,19 @@
       </main>
     </div>
     <div class="el-toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="el-modal-backdrop" id="dict-add-backdrop" hidden>
+      <div class="el-modal el-dict-add-modal" role="dialog" aria-modal="true" aria-labelledby="dict-add-title">
+        <h3 id="dict-add-title">添加新词典</h3>
+        <div class="el-dict-add-actions">
+          <button class="btn primary" id="dict-add-file-btn" type="button">选择词典文件</button>
+          <button class="btn ghost" id="dict-add-folder-btn" type="button">扫描文件夹并全部添加</button>
+        </div>
+        <p class="el-import-status" id="dict-add-status" role="status"></p>
+        <div class="el-modal-actions">
+          <button class="btn ghost" id="dict-add-close" type="button">关闭</button>
+        </div>
+      </div>
+    </div>
     <div class="el-modal-backdrop" id="confirm-backdrop" hidden>
       <div class="el-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
         <h3 id="confirm-title">确认操作</h3>

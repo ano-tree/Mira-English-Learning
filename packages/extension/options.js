@@ -51,24 +51,13 @@ async function testConnection(save) {
     setStatus(
       "ok",
       "已连接",
-      `连接成功 · ${result.bridgeUrl} · 桥接 v${bridgeVersion} · 历史 ${status.eventCount ?? 0} 条 · 当前模型由 English Learning 软件设置决定`,
+      `连接成功 · ${result.bridgeUrl} · 桥接 v${bridgeVersion} · 历史 ${status.eventCount ?? 0} 条`,
     )
     return
   }
   const code = result && result.code
-  let pill = "未连接"
-  let hint = ""
-  if (code === "BRIDGE_UNAVAILABLE") {
-    pill = "桥接未启动"
-    hint = " 如仍失败，请重启 Edge 后再试；也可在软件 Pairing 页面查看“网络代理与本机直连”。"
-  } else if (code === "UNAUTHORIZED") {
-    pill = "需要配对"
-    hint = " 请打开 English Learning 软件 → Pairing 页面，复制正确的 Token。"
-  } else if (code === "TIMEOUT") {
-    pill = "超时"
-    hint = " 请重试。"
-  }
-  setStatus("bad", pill, `${(result && result.message) || "测试失败。"}${hint}`)
+  const pill = code === "BRIDGE_UNAVAILABLE" ? "桥接未启动" : code === "UNAUTHORIZED" ? "需要配对" : code === "TIMEOUT" ? "超时" : "未连接"
+  setStatus("bad", pill, (result && result.message) || "测试失败。")
 }
 
 async function init() {
@@ -79,7 +68,7 @@ async function init() {
     if (response.config.token) {
       await testConnection(false)
     } else {
-      setStatus("idle", "未配对", "粘贴 English Learning 软件 Pairing 页面里的 Token 后，点击“保存并测试连接”。")
+      setStatus("idle", "未配对", "未配对")
     }
   } else {
     setStatus("bad", "读取失败", (response && response.message) || "无法读取扩展配置。")
@@ -109,5 +98,16 @@ tokenInput.addEventListener("keydown", (event) => {
     void testConnection(true)
   }
 })
+
+let scrollTimer = 0
+window.addEventListener(
+  "scroll",
+  () => {
+    document.documentElement.classList.add("is-scrolling")
+    clearTimeout(scrollTimer)
+    scrollTimer = setTimeout(() => document.documentElement.classList.remove("is-scrolling"), 650)
+  },
+  { passive: true },
+)
 
 void init()

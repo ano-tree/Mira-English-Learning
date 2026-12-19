@@ -160,6 +160,7 @@ export class VocabService {
       source: hit.source,
       createdAt,
     }
+    if (hit.sourceLabel) result.sourceLabel = hit.sourceLabel
     if (hit.phonetic) result.phonetic = hit.phonetic
     // UI-002: alias / morphology hits silently return the base-form entry; no "已按原形 … 查询。" hint.
     return result

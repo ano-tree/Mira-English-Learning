@@ -2,11 +2,11 @@
 
 Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
 
-**当前版本：v0.20.0** · [MIT License](LICENSE)
+**当前版本：v0.20.1** · [MIT License](LICENSE)
 
 > 旧版 OpenCode 插件 `v0.11.1` 已冻结并保留在 `packages/plugin`（与 tag `v0.11.1`），新的独立桌面软件在 `apps/desktop`。
 
-## 当前进度（v0.20.0）
+## 当前进度（v0.20.1）
 
 - **M0**：Electron 运行时、本地词典 SQLite、扩展协议兼容、OpenCode Go 真实 API 与两种接口格式验证。
 - **M1**：独立软件骨架、本地 SQLite 数据与串行写入、日志脱敏、本地桥接与 Pairing 基础状态、旧版历史/Goal/Token 导入与核对。
@@ -14,7 +14,9 @@ Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风�
 - **M3**：Goal 学习目标（模板/字数/保存/重启保留）；Dictionary 真实词典统计、三张词典卡与本地词典路径管理；模型设置（6 家预置模板 + 自定义供应商、API Key 系统加密存储与按需回显、模型列表、默认模型、测试连接、错误分类、端口占用提示）；OpenAI Chat Completions 与 Anthropic Messages 适配器与网络失败自动重试一次。
 - **M4**：扩展端到端 Translation / Explain / Ask 接入软件默认模型与加密 API Key；词典优先翻译保持不变；AI 失败返回可读错误且不写坏历史；扩展文案更新为 English Learning 独立软件。
 - **代理与本机直连**：Pairing 页检测 Windows 系统代理绕过名单，支持只在备份后追加 `127.0.0.1` / `localhost`，并提供扩展连接失败时的代理排查提示。
-- 后续里程碑（Pairing 完善、Learning 每日卡、打包发布）正在进行。
+- **M5**：Pairing 完善：扩展心跳（版本与最近活动）、Token 显示/隐藏/复制/重新生成（确认弹窗与旧 Token 立即失效）、错误 Token 反馈、排错步骤与端口切换提示。
+- **界面清理与本地词典**：全项目滚动条滚动时出现、静止后隐藏；取消自述性说明与样板文案；网络代理卡片精简；侧栏只留版本号与设置；Dictionary 支持添加 MDX / SQLite 词典（选择文件或扫描文件夹批量添加），新增词典参与本地查询，底部卡片只保留修改默认路径。
+- 已记入后续计划：History 全选/多选删除与右键制作单词卡片、Dictionary 选中/右键删除与设置主词典、Learning 每日卡、打包发布。
 
 ## 目录结构
 
@@ -39,7 +41,7 @@ docs/                  # 词典实现等文档
 ```powershell
 cd apps\desktop
 npm install
-npm test        # 9 项 M1/M2 自动检查
+npm test        # 自动检查
 npm start       # 启动独立窗口
 ```
 

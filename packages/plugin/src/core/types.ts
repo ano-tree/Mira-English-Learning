@@ -40,7 +40,7 @@ export interface Example {
   zh: string
 }
 
-export type DictionarySource = "oald" | "merriam"
+export type DictionarySource = "oald" | "merriam" | `custom:${string}`
 
 export interface TranslationResult {
   kind: "translation"
@@ -54,6 +54,7 @@ export interface TranslationResult {
   note?: string
   provider: "ai" | "dictionary"
   source?: DictionarySource
+  sourceLabel?: string
   createdAt: string
 }
 

@@ -26,6 +26,7 @@ const state = {
   proxyBusy: false,
   legacy: null,
   tokenVisible: false,
+  tokenRotating: false,
   revealedToken: null,
   legacyBusy: false,
   currentPage: "history",
@@ -37,6 +38,7 @@ const state = {
   goalSaving: false,
   dictionary: null,
   dictionaryLoaded: false,
+  dictAdding: false,
   models: { presets: [], providers: [], defaultModel: null, defaultModelValid: false, defaultModelLabel: null },
   modelsLoaded: false,
   modelUi: {
@@ -120,6 +122,7 @@ function cleanNote(note, result) {
 function sourceLabel(result) {
   if (!result) return ""
   if (result.provider === "ai") return "AI"
+  if (result.sourceLabel) return result.sourceLabel
   if (result.source === "oald") return "牛津高阶"
   if (result.source === "merriam") return "韦氏高阶"
   return "本地词典"
@@ -422,8 +425,8 @@ function renderHistoryEmpty() {
   if (legacy?.available) {
     list.innerHTML = `
       <div class="el-empty">
-        <h3>还没有本地历史</h3>
-        <p>发现旧版 OpenCode 学习记录：<b>${legacy.events}</b> 条事件 / <b>${legacy.entries}</b> 个词条（${legacy.counts.word} words · ${legacy.counts.phrase} phrases · ${legacy.counts.sentence} sentences）。导入前会自动备份旧数据库，原数据不会被修改。</p>
+        <h3>发现旧版数据</h3>
+        <p><b>${legacy.events}</b> 条事件 / <b>${legacy.entries}</b> 个词条</p>
         <div class="el-empty-actions">
           <button class="btn primary" id="history-import-btn" type="button">导入旧版数据</button>
         </div>
@@ -434,7 +437,7 @@ function renderHistoryEmpty() {
     list.innerHTML = `
       <div class="el-empty">
         <h3>还没有历史记录</h3>
-        <p>在浏览器网页里用扩展划词翻译、讲解或追问后，记录会出现在这里。也可以在 设置 → 数据 中从旧版 OpenCode 导入。</p>
+        <p>在网页划词查词后，记录会出现在这里。</p>
       </div>
     `
   }
@@ -446,12 +449,7 @@ function renderNoMatches(snapshot) {
   const layout = $("#history-layout")
   if (!list || !detail || !layout) return
   layout.classList.remove("is-empty")
-  const filters = []
-  if (state.query.trim()) filters.push(`搜索 “${state.query.trim()}”`)
-  if (state.filter !== "all") filters.push(`类型 ${state.filter}`)
-  const description = filters.length
-    ? `当前筛选（${filters.join("，")}）下没有匹配的词条。试试更短的关键词，或清除筛选查看全部 ${snapshot.totalEntries} 个词条。`
-    : "没有匹配的词条。"
+  const description = state.query.trim() ? `没有匹配“${state.query.trim()}”的词条。` : "没有匹配的词条。"
   list.innerHTML = `
     <div class="el-empty el-no-match">
       <h3>没有匹配的词条</h3>
@@ -461,7 +459,7 @@ function renderNoMatches(snapshot) {
       </div>
     </div>
   `
-  detail.innerHTML = `<div class="detail-empty"><b>没有匹配的词条</b><span>调整搜索词或切换类型筛选后，再选择一个词条查看详情。</span></div>`
+  detail.innerHTML = `<div class="detail-empty"><b>没有匹配的词条</b></div>`
 }
 
 function renderHistory(snapshot) {
@@ -612,42 +610,48 @@ function hidePairingToken() {
   if (toggle) toggle.setAttribute("aria-label", "显示 Token")
 }
 
-function applySidebarBridgeStatus(pairing) {
-  const dot = $("#side-status-dot")
-  const topDot = $(".el-top-dot")
-  const title = $("#side-status-title")
-  const sub = $("#side-status-sub")
-  const topbar = $("#topbar-bridge")
-  if (!dot || !title || !sub || !topbar) return
-  dot.classList.remove("is-ready", "is-warn")
-  topDot?.classList.remove("is-ready", "is-warn")
-  if (pairing?.running && pairing?.healthy) {
-    dot.classList.add("is-ready")
-    topDot?.classList.add("is-ready")
-    title.textContent = "桥接已连接"
-    sub.textContent = `127.0.0.1:${pairing.port}`
-    const conflict = pairing?.portConflict || state.bootstrap?.portConflict
-    topbar.textContent = conflict?.occupied
-      ? `桥接在线 · 端口 ${pairing.port}（${conflict.port} 被占用）`
-      : `桥接在线 · 端口 ${pairing.port}`
-  } else if (pairing?.running) {
-    dot.classList.add("is-warn")
-    topDot?.classList.add("is-warn")
-    title.textContent = "桥接未响应"
-    sub.textContent = `127.0.0.1:${pairing.port}`
-    topbar.textContent = "桥接未响应"
-  } else {
-    dot.classList.add("is-warn")
-    topDot?.classList.add("is-warn")
-    title.textContent = "桥接未启动"
-    sub.textContent = pairing?.error ? "启动失败" : "等待启动"
-    topbar.textContent = "桥接未启动"
+function formatRelativeTime(iso) {
+  const ms = Date.parse(iso || "")
+  if (!Number.isFinite(ms)) return "—"
+  const diff = Math.max(0, Date.now() - ms)
+  if (diff < 10_000) return "刚刚"
+  if (diff < 60_000) return `${Math.floor(diff / 1000)} 秒前`
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  return formatFullTime(iso)
+}
+
+function describePairingActivity(pairing) {
+  if (!pairing?.running) return { text: "—", kind: "", active: false, rejected: false }
+  const activity = pairing.activity || {}
+  const seenAt = activity.lastSeenAt || null
+  const failAt = activity.lastAuthFailureAt || null
+  const seenMs = seenAt ? Date.parse(seenAt) : NaN
+  const failMs = failAt ? Date.parse(failAt) : NaN
+  const rejected = Number.isFinite(failMs) && (!Number.isFinite(seenMs) || failMs >= seenMs)
+  if (rejected) {
+    return {
+      text: `连接被拒绝（Token 不匹配）· ${formatRelativeTime(failAt)}`,
+      kind: "error",
+      active: false,
+      rejected: true,
+    }
   }
+  if (Number.isFinite(seenMs)) {
+    const version = activity.lastVersion ? ` · v${activity.lastVersion}` : ""
+    const rel = formatRelativeTime(seenAt)
+    return {
+      text: activity.active ? `已连接 · ${rel}${version}` : `最近活动 ${rel}${version}`,
+      kind: activity.active ? "ok" : "warn",
+      active: Boolean(activity.active),
+      rejected: false,
+    }
+  }
+  return { text: "未检测到扩展", kind: "", active: false, rejected: false }
 }
 
 function renderPairing(pairing) {
   state.pairing = pairing
-  applySidebarBridgeStatus(pairing)
   const conflict = pairing?.portConflict || state.bootstrap?.portConflict
   const portWarning = $("#port-warning")
   const portWarningText = $("#port-warning-text")
@@ -656,28 +660,45 @@ function renderPairing(pairing) {
       const activePort = pairing?.port ?? state.bootstrap?.bridge?.port ?? "—"
       portWarning.hidden = false
       portWarningText.textContent = conflict.legacyBridge
-        ? `端口 ${conflict.port} 被旧版 OpenCode english-vocab 插件占用，当前桥接已改用端口 ${activePort}。请停用旧插件或退出 OpenCode 后重启本软件。`
-        : `端口 ${conflict.port} 被其它程序占用，当前桥接已自动改用端口 ${activePort}。请关闭占用该端口的程序后重启本软件。`
+        ? `端口 ${conflict.port} 被旧版 OpenCode 插件占用，当前使用 ${activePort}。停用旧插件或退出 OpenCode 后重启软件；扩展可重新测试连接。`
+        : `端口 ${conflict.port} 被占用，当前使用 ${activePort}。关闭占用端口的程序后重启软件；扩展可重新测试连接。`
     } else {
       portWarning.hidden = true
     }
   }
+  const activity = describePairingActivity(pairing)
+  const activityEl = $("#pair-activity")
+  if (activityEl) {
+    activityEl.textContent = activity.text
+    activityEl.classList.remove("is-ok", "is-warn", "is-error")
+    if (activity.kind) activityEl.classList.add(`is-${activity.kind}`)
+  }
+
   const pill = $("#pair-status-pill")
   const label = $("#pair-status-label")
   const health = $("#pair-health-pill")
-  const summary = $("#pair-summary")
   const url = $("#pair-url")
   const port = $("#pair-port")
   const dict = $("#pair-dict")
   if (pill) pill.classList.remove("is-connected", "is-warn")
   if (pairing?.running && pairing?.healthy) {
-    pill?.classList.add("is-connected")
-    if (label) label.textContent = "已连接"
     if (health) {
       health.textContent = "运行正常"
       health.className = "pill good"
     }
-    if (summary) summary.textContent = "桥接已启动，健康检查通过。浏览器扩展可以使用下面的地址和 Token 进行配对。"
+    if (activity.active) {
+      pill?.classList.add("is-connected")
+      if (label) label.textContent = "扩展已连接"
+    } else if (activity.rejected) {
+      pill?.classList.add("is-warn")
+      if (label) label.textContent = "Token 不匹配"
+    } else if (pairing?.activity?.lastSeenAt) {
+      pill?.classList.add("is-warn")
+      if (label) label.textContent = "扩展离线"
+    } else {
+      pill?.classList.add("is-connected")
+      if (label) label.textContent = "桥接已连接"
+    }
   } else if (pairing?.running) {
     pill?.classList.add("is-warn")
     if (label) label.textContent = "未响应"
@@ -685,7 +706,6 @@ function renderPairing(pairing) {
       health.textContent = "未响应"
       health.className = "pill warn"
     }
-    if (summary) summary.textContent = "桥接进程已启动，但健康检查没有通过。请尝试重新检测或重启软件。"
   } else {
     pill?.classList.add("is-warn")
     if (label) label.textContent = "未启动"
@@ -693,11 +713,18 @@ function renderPairing(pairing) {
       health.textContent = "未启动"
       health.className = "pill warn"
     }
-    if (summary) summary.textContent = pairing?.error ? `桥接启动失败：${pairing.error}` : "桥接服务没有运行。"
   }
   if (url) url.textContent = pairing?.url || "—"
   if (port) port.textContent = pairing?.port != null ? String(pairing.port) : "—"
   if (dict) dict.textContent = pairing?.dictionaryAvailable ? "已就绪" : "未找到词典文件"
+
+  const rotateBtn = $("#pair-token-rotate")
+  if (rotateBtn) {
+    rotateBtn.disabled = Boolean(state.tokenRotating) || !pairing?.tokenAvailable || !pairing?.running
+    rotateBtn.textContent = state.tokenRotating ? "正在生成…" : "重新生成 Token"
+  }
+  const tokenPill = $("#pair-token-pill")
+  if (tokenPill) tokenPill.textContent = pairing?.tokenAvailable ? "仅本机保存" : "不可用"
 
   if (!pairing?.tokenAvailable) {
     hidePairingToken()
@@ -715,22 +742,13 @@ function renderProxy(response) {
   const status = response?.status || null
   state.proxy = status
   const pill = $("#proxy-status-pill")
-  const summary = $("#proxy-summary")
-  const server = $("#proxy-server")
-  const loopback = $("#proxy-loopback")
+  const detail = $("#proxy-detail")
   const warning = $("#proxy-warning")
   const warningText = $("#proxy-warning-text")
-  const tip = $("#proxy-tip")
   const fixBtn = $("#proxy-fix-btn")
-  const defaultTip =
-    "扩展与软件之间只走本机 127.0.0.1，不需要经过代理。这里只检查 Windows 的“不使用代理”名单，不会修改你的代理服务器、节点或其它规则。若开启代理后扩展仍连不上，请检查代理软件是否启用了 TUN/增强模式，并在其中把 127.0.0.1 设为直连，然后重启 Edge。"
-  const envNote = status?.envProxyConfigured
-    ? " 检测到环境变量代理；若从命令行启动浏览器，请确认 NO_PROXY 包含 127.0.0.1 和 localhost。"
-    : ""
   if (pill) pill.className = "pill"
   if (warning) warning.hidden = true
   if (warningText) warningText.textContent = ""
-  if (tip) tip.textContent = defaultTip + envNote
   if (fixBtn) fixBtn.hidden = true
 
   if (!response?.ok || !status) {
@@ -738,14 +756,12 @@ function renderProxy(response) {
       pill.className = "pill warn"
       pill.textContent = "读取失败"
     }
-    if (summary) summary.textContent = response?.message || "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。"
-    if (server) server.textContent = "—"
-    if (loopback) loopback.textContent = "—"
+    if (detail) detail.textContent = "无法读取系统代理设置"
     return
   }
 
-  const serverText = status.proxyServer ? `（${status.proxyServer}）` : ""
   const missingText = (status.missingTokens || []).join(" / ") || "127.0.0.1 / localhost"
+  const server = status.proxyServer || "系统代理"
   const showFix = (label) => {
     if (!fixBtn) return
     fixBtn.hidden = false
@@ -758,43 +774,32 @@ function renderProxy(response) {
       pill.className = "pill warn"
       pill.textContent = "无法检测"
     }
-    if (summary) summary.textContent = "当前系统不支持自动检查 Windows 代理直连名单；如使用代理，请手动把 127.0.0.1 和 localhost 加入代理绕过列表。"
-    if (server) server.textContent = "—"
-    if (loopback) loopback.textContent = "—"
+    if (detail) detail.textContent = "手动设置代理绕过"
     return
   }
-
   if (status.state === "off") {
     if (pill) pill.textContent = "未开启"
-    if (summary) summary.textContent = "当前未检测到 Windows 系统代理开启；浏览器扩展访问本机软件会直接连接，无需绕过代理。"
-    if (server) server.textContent = "未开启"
-    if (loopback) loopback.textContent = "无需设置"
+    if (detail) detail.textContent = "未开启"
     return
   }
-
   if (status.state === "pac") {
     if (pill) {
       pill.className = "pill warn"
       pill.textContent = "需手动确认"
     }
-    if (summary) summary.textContent = "检测到 Windows 自动代理脚本（PAC）。需要确认脚本对 127.0.0.1 和 localhost 返回直连（DIRECT），否则扩展的本机请求可能被代理接管。"
-    if (server) server.textContent = "自动代理脚本（PAC）"
-    if (loopback) loopback.textContent = "无法自动确认"
+    if (detail) detail.textContent = "PAC 自动代理"
     if (warning) warning.hidden = false
-    if (warningText) warningText.textContent = "请在代理软件或 PAC 脚本中把 127.0.0.1 和 localhost 设为直连（DIRECT），然后重启 Edge 再测试扩展连接。"
+    if (warningText) warningText.textContent = "请在 PAC 中把 127.0.0.1 与 localhost 设为直连（DIRECT）。"
     return
   }
-
   if (status.state === "missing") {
     if (pill) {
       pill.className = "pill warn"
       pill.textContent = "需要放行"
     }
-    if (summary) summary.textContent = `Windows 系统代理已开启${serverText}，但本机直连名单缺少 ${missingText}，浏览器扩展访问本机软件的请求可能被代理拦截。`
-    if (server) server.textContent = status.proxyServer || "已开启"
-    if (loopback) loopback.textContent = `缺少 ${missingText}`
+    if (detail) detail.textContent = `已开启 · ${server} · 缺少 ${missingText}`
     if (warning) warning.hidden = false
-    if (warningText) warningText.textContent = "点击“加入本机直连白名单”只会把 127.0.0.1 和 localhost 追加到 Windows 的“不使用代理”名单，不会修改代理服务器、节点或其它规则；修改前会自动备份原设置。"
+    if (warningText) warningText.textContent = `本机直连名单缺少 ${missingText}。`
     showFix("加入本机直连白名单")
     return
   }
@@ -803,23 +808,23 @@ function renderProxy(response) {
     pill.className = "pill good"
     pill.textContent = "已直连"
   }
-  if (summary) summary.textContent = `Windows 系统代理已开启${serverText}，127.0.0.1 和 localhost 已在本机直连名单中。扩展访问本机软件无需经过代理。`
-  if (server) server.textContent = status.proxyServer || "已开启"
-  if (loopback) loopback.textContent = "已放行"
-  showFix("重新确保本机直连")
+  if (detail) detail.textContent = `已开启 · ${server}`
+  showFix("确保本机直连")
 }
 
-async function refreshPairing() {
+async function refreshPairing({ withProxy = true } = {}) {
   const [pairing, proxyResponse] = await Promise.all([
     api.pairingStatus(),
-    api.proxyStatus().catch(() => ({
-      ok: false,
-      status: null,
-      message: "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。",
-    })),
+    withProxy
+      ? api.proxyStatus().catch(() => ({
+          ok: false,
+          status: null,
+          message: "读取 Windows 系统代理设置失败；如使用代理，请手动把 127.0.0.1 和 localhost 加入直连名单。",
+        }))
+      : Promise.resolve(null),
   ])
   renderPairing(pairing)
-  renderProxy(proxyResponse)
+  if (withProxy) renderProxy(proxyResponse)
 }
 
 function renderLegacyDetect(legacy) {
@@ -828,11 +833,11 @@ function renderLegacyDetect(legacy) {
   const importBtn = $("#import-legacy-btn")
   if (detectText) {
     if (legacy?.available) {
-      detectText.textContent = `发现旧版数据：${legacy.events} 条事件 / ${legacy.entries} 个词条（${legacy.counts.word} words · ${legacy.counts.phrase} phrases · ${legacy.counts.sentence} sentences）。导入前会自动备份，原数据不变。`
+      detectText.textContent = `发现旧版数据：${legacy.events} 条事件 / ${legacy.entries} 个词条`
     } else if (legacy?.error) {
-      detectText.textContent = `检查旧版数据失败：${legacy.error}`
+      detectText.textContent = `检查失败：${legacy.error}`
     } else {
-      detectText.textContent = "未发现旧版 OpenCode 学习记录。"
+      detectText.textContent = "未发现旧版数据"
     }
   }
   if (importBtn) importBtn.disabled = !legacy?.available || state.legacyBusy
@@ -857,10 +862,7 @@ function setImportBusy(busy, message) {
 }
 
 function importSummaryMessage(result) {
-  const wordBit = result.counts
-    ? `（${result.counts.word} words · ${result.counts.phrase} phrases · ${result.counts.sentence} sentences）`
-    : ""
-  return `导入成功：${result.events} 条事件 / ${result.entries} 个词条${wordBit}，旧数据库已自动备份。`
+  return `已导入 ${result.events} 条事件 / ${result.entries} 个词条。`
 }
 
 async function runLegacyImport(origin) {
@@ -944,7 +946,7 @@ function renderGoal() {
   if (status) {
     status.classList.remove("is-ok", "is-error")
     if (state.goal?.updatedAt) {
-      status.textContent = `已从本地数据读取 · 上次保存 ${formatFullTime(state.goal.updatedAt)}`
+      status.textContent = `上次保存 ${formatFullTime(state.goal.updatedAt)}`
     } else {
       status.textContent = "尚未设置学习目标。"
     }
@@ -1011,53 +1013,48 @@ function formatNumber(value) {
   return Number.isFinite(number) ? number.toLocaleString("en-US") : "—"
 }
 
+function dictionaryGlyph(card) {
+  if (card.id === "oald") return { glyph: "Aa", className: "dict-glyph" }
+  if (card.id === "merriam") return { glyph: "W", className: "dict-glyph alt" }
+  if (card.id === "collocations") return { glyph: "搭", className: "dict-glyph soft" }
+  const text = String(card.name || "").trim()
+  return { glyph: text ? Array.from(text)[0].toUpperCase() : "词", className: "dict-glyph soft" }
+}
+
 function dictionaryCardHtml(card) {
   const ready = card.status === "ready"
-  const glyph = card.id === "oald" ? "Aa" : card.id === "merriam" ? "W" : "搭"
-  const glyphClass = card.id === "merriam" ? "dict-glyph alt" : card.id === "collocations" ? "dict-glyph soft" : "dict-glyph"
-  const pillClass = ready && card.role !== "bonus" ? "pill good" : "pill"
-  const pillText = ready
-    ? card.role === "primary"
-      ? "Active · primary"
-      : card.role === "secondary"
-        ? "Active · secondary"
-        : "Imported · bonus"
-    : "Unavailable"
+  const { glyph, className } = dictionaryGlyph(card)
   let numbers = "<span>—</span>"
   if (ready && card.id === "collocations") {
     numbers = `<span><b>${formatNumber(card.pairs)}</b> pairs</span><span><b>${formatNumber(card.keys)}</b> keys</span>`
+  } else if (ready && card.role === "added") {
+    numbers = `<span><b>${formatNumber(card.entries)}</b> entries</span>`
   } else if (ready) {
     numbers = `<span><b>${formatNumber(card.entries)}</b> entries</span><span><b>${formatNumber(card.aliases)}</b> aliases</span>`
   }
-  const roleLabel =
-    card.role === "primary" ? "查询顺序 1 · 优先" : card.role === "secondary" ? "查询顺序 2 · 补充" : "汉英反查 · 辅项"
-  const statusText = ready ? roleLabel : "未加载"
   return `
-    <article class="dict-card${card.role === "primary" ? " is-primary" : ""}${ready ? "" : " is-unavailable"}">
-      <div class="dict-card-top"><span class="${glyphClass}">${glyph}</span><span class="${pillClass}"><i></i>${pillText}</span></div>
+    <article class="dict-card${card.role === "primary" && ready ? " is-primary" : ""}${ready ? "" : " is-unavailable"}">
+      <div class="dict-card-top"><span class="${className}">${escapeHtml(glyph)}</span></div>
       <h3 class="dict-name">${escapeHtml(card.name)}</h3>
       <p class="dict-sub">${escapeHtml(card.subtitle)}</p>
       <div class="dict-numbers">${numbers}</div>
-      <div class="dict-card-foot">
-        <span class="dict-size">${escapeHtml(statusText)}</span>
-        <button class="btn subtle" type="button" data-dict-manage>管理</button>
-      </div>
     </article>
+  `
+}
+
+function dictionaryAddCardHtml() {
+  return `
+    <button class="dict-card dict-card-add" type="button" data-open-add-dict aria-label="添加新词典">
+      <span class="dict-add-icon" aria-hidden="true">＋</span>
+      <span class="dict-add-title">添加新词典</span>
+      <span class="dict-add-sub">MDX · SQLite</span>
+    </button>
   `
 }
 
 function renderDictionary(report) {
   if (!report) return
   const ok = Boolean(report.ok)
-  const pill = $("#dict-status-pill")
-  const label = $("#dict-status-label")
-  if (pill) {
-    pill.classList.remove("is-connected", "is-warn")
-    pill.classList.add(ok ? "is-connected" : "is-warn")
-  }
-  if (label) {
-    label.textContent = ok ? "本地词典已就绪" : report.status === "missing" ? "未找到词典文件" : "词典读取失败"
-  }
   const setText = (selector, text) => {
     const el = $(selector)
     if (el) el.textContent = text
@@ -1068,25 +1065,24 @@ function renderDictionary(report) {
   setText("#dict-total-size", ok ? report.sizeLabel : report.sizeBytes ? report.sizeLabel : "—")
   const grid = $("#dict-grid")
   if (grid) {
-    grid.innerHTML = (report.dictionaries || []).map(dictionaryCardHtml).join("")
+    const builtIn = (report.dictionaries || []).map(dictionaryCardHtml).join("")
+    const added = (report.added || []).map(dictionaryCardHtml).join("")
+    grid.innerHTML = builtIn + dictionaryAddCardHtml() + added
   }
   setText("#dict-path", report.path || "—")
-  setText("#dict-path-pill", report.isCustom ? "自定义路径" : "默认路径")
-  setText(
-    "#dict-state-text",
-    ok
-      ? `正常 · ${report.dictionaries.filter((card) => card.status === "ready").length} / 3 本词典可用 · 文件 ${report.sizeLabel}`
-      : report.status === "missing"
-        ? "未找到词典文件"
-        : `读取失败：${report.error || "未知错误"}`,
-  )
   const resetBtn = $("#dict-reset-path-btn")
-  if (resetBtn) resetBtn.disabled = !report.isCustom
+  if (resetBtn) {
+    resetBtn.hidden = !report.isCustom
+    resetBtn.disabled = !report.isCustom
+  }
+  if (!ok && report.error) {
+    setStatusText($("#dict-action-status"), `默认词典不可用：${report.error}`, "error")
+  }
 }
 
-async function loadDictionary(force = false) {
+async function loadDictionary() {
   try {
-    const report = force ? await api.dictionaryRecheck() : await api.dictionaryGet()
+    const report = await api.dictionaryGet()
     state.dictionary = report
     state.dictionaryLoaded = true
     renderDictionary(report)
@@ -1183,7 +1179,6 @@ function renderDefaultModelBar() {
   const data = state.models
   const select = $("#default-model-select")
   const warning = $("#default-model-warning")
-  const hint = $("#default-model-hint")
   if (!select) return
   const validSelection =
     data.defaultModelValid && data.defaultModel ? `${data.defaultModel.providerId}::${data.defaultModel.modelId}` : ""
@@ -1208,18 +1203,10 @@ function renderDefaultModelBar() {
   if (warning) {
     if (data.defaultModel && !data.defaultModelValid) {
       warning.hidden = false
-      warning.textContent = "之前选择的默认模型已不可用（供应商或模型被停用/删除），请重新选择默认模型。"
+      warning.textContent = "默认模型不可用，请重新选择。"
     } else {
       warning.hidden = true
     }
-  }
-  if (hint) {
-    hint.textContent =
-      optionCount === 0
-        ? "尚未配置可用的供应商与模型，请先添加供应商并启用模型。"
-        : data.defaultModelValid
-          ? "供 Explain / Ask / Learning / AI 翻译兜底使用"
-          : "请选择一个默认模型，供 Explain / Ask / Learning / AI 翻译兜底使用"
   }
 }
 
@@ -1228,7 +1215,7 @@ function renderProviderList() {
   if (!list) return
   const providers = state.models.providers
   if (providers.length === 0) {
-    list.innerHTML = `<div class="el-provider-list-empty">还没有配置供应商。<br>点击右上角“添加供应商”开始配置。</div>`
+    list.innerHTML = `<div class="el-provider-list-empty">还没有供应商</div>`
     return
   }
   const rowHtml = (provider) => `
@@ -1257,7 +1244,7 @@ function renderAddProviderHtml() {
   const card = (preset, extraClass = "") => `
     <button class="el-add-card${extraClass}" type="button" data-preset="${escapeHtml(preset.key)}">
       <span class="el-add-card-icon">${escapeHtml(providerLetter(preset.name))}</span>
-      <span class="el-add-card-copy"><b>${escapeHtml(preset.name)}</b><small>${escapeHtml(preset.description)}</small></span>
+      <span class="el-add-card-copy"><b>${escapeHtml(preset.name)}</b></span>
       <span class="el-add-card-chevron" aria-hidden="true">›</span>
     </button>
   `
@@ -1271,7 +1258,7 @@ function renderAddProviderHtml() {
       <div class="el-add-group-title">自定义</div>
       <button class="el-add-card is-wide" type="button" data-action="create-custom">
         <span class="el-add-card-icon">＋</span>
-        <span class="el-add-card-copy"><b>创建自定义供应商</b><small>自定义 Base URL、API 格式、API Key 与模型</small></span>
+        <span class="el-add-card-copy"><b>创建自定义供应商</b></span>
         <span class="el-add-card-chevron" aria-hidden="true">›</span>
       </button>
     </div>
@@ -1314,7 +1301,7 @@ function buildProviderDetailHtml(provider) {
     `
   }
   if (provider.models.length === 0 && !ui.addingModel) {
-    modelsHtml += `<div class="el-models-empty">当前没有配置模型，添加模型后可在讲解、追问和学习中使用。</div>`
+    modelsHtml += `<div class="el-models-empty">还没有模型</div>`
   }
   if (provider.models.length > 0) {
     const rows = provider.models
@@ -1447,8 +1434,7 @@ function renderProviderPane() {
   if (!provider) {
     pane.innerHTML = `
       <div class="el-empty-pane">
-        <h3>开始配置 AI 供应商</h3>
-        <p>点击右上角“添加供应商”，选择预置模板或创建自定义供应商。配置 API Key 与模型后即可测试连接并设为默认模型。</p>
+        <h3>还没有供应商</h3>
         <button class="btn primary" type="button" data-action="open-add-provider">＋ 添加供应商</button>
       </div>
     `
@@ -1919,59 +1905,99 @@ function handleModelPaneFocusIn(event) {
 
 async function handleDictionaryAction(action) {
   const status = $("#dict-action-status")
-  if (action === "recheck") {
-    await loadDictionary(true)
-    const report = state.dictionary
-    setStatusText(status, report?.ok ? `重新检测完成：${report.totals.entries.toLocaleString("en-US")} 个词条` : report?.error || "词典不可用。", report?.ok ? "ok" : "error")
-    if (report?.ok) toast("词典重新检测完成")
-    return
-  }
-  if (action === "open-folder") {
-    const result = await api.dictionaryOpenFolder()
-    if (!result?.ok) {
-      setStatusText(status, result?.message || "无法打开词典文件夹。", "error")
-      toast(result?.message || "无法打开词典文件夹")
-    }
-    return
-  }
   if (action === "choose-path") {
     const result = await api.dictionaryChoosePath()
     if (result?.canceled) return
     if (result?.ok) {
       state.dictionary = result.report
       renderDictionary(result.report)
-      setStatusText(status, "词典数据库路径已更新，并已重新加载本地词典。", "ok")
-      toast("词典路径已更新")
-      await refreshPairing()
+      setStatusText(status, "默认路径已更新。", "ok")
+      toast("默认路径已更新")
     } else {
-      setStatusText(status, result?.message || "更换词典数据库失败。", "error")
-      toast(result?.message || "更换词典数据库失败")
+      setStatusText(status, result?.message || "修改默认路径失败。", "error")
+      toast(result?.message || "修改默认路径失败")
     }
     return
   }
   if (action === "reset-default-path") {
-    const confirmed = await confirmAction({
-      title: "恢复默认词典路径？",
-      message: "将恢复使用软件默认位置的词典数据库，并重新加载本地词典。",
-      confirmLabel: "恢复默认",
-    })
-    if (!confirmed) return
     const result = await api.dictionaryResetDefaultPath()
     if (result?.ok) {
       state.dictionary = result.report
       renderDictionary(result.report)
-      setStatusText(status, "已恢复默认词典路径并重新加载。", "ok")
-      toast("已恢复默认词典路径")
-      await refreshPairing()
+      setStatusText(status, "已恢复默认路径。", "ok")
+      toast("已恢复默认路径")
     } else {
-      setStatusText(status, result?.message || "恢复默认词典路径失败。", "error")
-      toast(result?.message || "恢复默认词典路径失败")
+      setStatusText(status, result?.message || "恢复默认路径失败。", "error")
+      toast(result?.message || "恢复默认路径失败")
     }
   }
 }
 
+function openDictAddModal() {
+  const backdrop = $("#dict-add-backdrop")
+  if (!backdrop) return
+  setStatusText($("#dict-add-status"), "", "")
+  backdrop.hidden = false
+  $("#dict-add-file-btn")?.focus()
+}
+
+function closeDictAddModal() {
+  if (state.dictAdding) return
+  const backdrop = $("#dict-add-backdrop")
+  if (backdrop) backdrop.hidden = true
+}
+
+function setDictAddBusy(busy) {
+  state.dictAdding = busy
+  for (const id of ["#dict-add-file-btn", "#dict-add-folder-btn", "#dict-add-close"]) {
+    const button = $(id)
+    if (button) button.disabled = busy
+  }
+}
+
+function dictionaryAddSummary(result) {
+  const parts = []
+  if (result?.added?.length) {
+    parts.push(`已添加：${result.added.map((item) => `${item.name}（${formatNumber(item.entries)} 词条）`).join("、")}`)
+  }
+  if (result?.skipped?.length) {
+    parts.push(`已存在：${result.skipped.map((item) => item.name).join("、")}`)
+  }
+  if (result?.failed?.length) {
+    parts.push(`失败：${result.failed.map((item) => `${item.file}（${item.message}）`).join("、")}`)
+  }
+  return parts.join("；") || result?.message || "添加失败。"
+}
+
+async function addDictionaryPaths(paths) {
+  if (state.dictAdding) return
+  const status = $("#dict-add-status")
+  setDictAddBusy(true)
+  setStatusText(status, `正在添加 ${paths.length} 个词典…`, "")
+  try {
+    const result = await api.dictionaryAddFiles(paths)
+    if (result?.report) {
+      state.dictionary = result.report
+      renderDictionary(result.report)
+    }
+    const message = dictionaryAddSummary(result)
+    const ok = Boolean(result?.ok || result?.added?.length)
+    setStatusText(status, message, ok ? "ok" : "error")
+    toast(result?.added?.length ? "词典已添加" : ok ? "没有新词典" : "词典添加失败")
+  } catch {
+    setStatusText(status, "添加词典失败，请查看日志。", "error")
+    toast("添加词典失败")
+  } finally {
+    setDictAddBusy(false)
+  }
+}
+
 function showPage(page) {
-  if (state.currentPage === "pairing" && page !== "pairing") hidePairingToken()
+  if (state.currentPage === "pairing" && page !== "pairing") {
+    hidePairingToken()
+    setStatusText($("#pair-token-status"), "", "")
+    setStatusText($("#proxy-action-status"), "", "")
+  }
   if (state.currentPage === "settings" && page !== "settings") maskProviderKeyInput()
   state.currentPage = page
   for (const button of $$(".el-nav-item")) {
@@ -2032,15 +2058,36 @@ function wireEvents() {
   }
 
   // Dictionary
-  $("#dict-recheck-btn")?.addEventListener("click", () => handleDictionaryAction("recheck"))
-  $("#dict-open-folder-btn")?.addEventListener("click", () => handleDictionaryAction("open-folder"))
   $("#dict-choose-path-btn")?.addEventListener("click", () => handleDictionaryAction("choose-path"))
   $("#dict-reset-path-btn")?.addEventListener("click", () => handleDictionaryAction("reset-default-path"))
   $("#dict-grid")?.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest("[data-dict-manage]")) {
-      $(".el-dict-manage")?.scrollIntoView({ behavior: "smooth", block: "center" })
+    if (target?.closest("[data-open-add-dict]")) openDictAddModal()
+  })
+  $("#dict-add-file-btn")?.addEventListener("click", async () => {
+    const picked = await api.dictionaryPickFiles()
+    if (!picked?.ok) {
+      if (!picked?.canceled) setStatusText($("#dict-add-status"), picked?.message || "无法选择词典文件。", "error")
+      return
     }
+    await addDictionaryPaths(picked.paths || [])
+  })
+  $("#dict-add-folder-btn")?.addEventListener("click", async () => {
+    const picked = await api.dictionaryPickFolder()
+    if (!picked?.ok) {
+      if (!picked?.canceled) setStatusText($("#dict-add-status"), picked?.message || "无法选择文件夹。", "error")
+      return
+    }
+    const files = picked.paths || []
+    if (files.length === 0) {
+      setStatusText($("#dict-add-status"), "文件夹中没有找到词典文件。", "error")
+      return
+    }
+    await addDictionaryPaths(files)
+  })
+  $("#dict-add-close")?.addEventListener("click", closeDictAddModal)
+  $("#dict-add-backdrop")?.addEventListener("click", (event) => {
+    if (event.target === $("#dict-add-backdrop")) closeDictAddModal()
   })
 
   // Model settings
@@ -2110,6 +2157,12 @@ function wireEvents() {
     if (event.key === "Escape" && state.confirmResolver) {
       event.preventDefault()
       finishConfirm(false)
+      return
+    }
+    const dictBackdrop = $("#dict-add-backdrop")
+    if (event.key === "Escape" && dictBackdrop && !dictBackdrop.hidden) {
+      event.preventDefault()
+      closeDictAddModal()
     }
   })
 
@@ -2191,14 +2244,17 @@ function wireEvents() {
     state.proxyBusy = true
     renderProxy({ ok: true, status: state.proxy })
     const statusEl = $("#proxy-action-status")
-    setStatusText(statusEl, "正在检查并写入系统代理直连名单…", "")
+    setStatusText(statusEl, "正在处理…", "")
     try {
       const result = await api.proxyEnsureLoopbackBypass()
       state.proxyBusy = false
       const nextStatus = result?.status || state.proxy
       renderProxy({ ok: result?.ok !== false, status: nextStatus })
-      setStatusText(statusEl, result?.message || (result?.ok ? "已处理完成。" : "修改失败。"), result?.ok ? "ok" : "error")
-      toast(result?.message || (result?.ok ? "已处理完成" : "修改失败"))
+      const message = result?.ok
+        ? result.changed ? "已加入系统代理直连名单。" : "本机直连已就绪。"
+        : result?.message || "修改失败。"
+      setStatusText(statusEl, message, result?.ok ? "ok" : "error")
+      toast(message)
     } catch (error) {
       state.proxyBusy = false
       renderProxy({ ok: true, status: state.proxy })
@@ -2231,6 +2287,53 @@ function wireEvents() {
     const response = await api.pairingCopyToken()
     if (response?.ok) toast("Token 已复制到剪贴板")
     else toast(response?.message || "复制失败")
+  })
+  $("#pair-url-copy")?.addEventListener("click", async () => {
+    const url = state.pairing?.url
+    if (!url) {
+      toast("桥接尚未启动")
+      return
+    }
+    const response = await api.copyText(url)
+    if (response?.ok) toast("Bridge URL 已复制到剪贴板")
+    else toast(response?.message || "复制失败")
+  })
+  $("#pair-token-rotate")?.addEventListener("click", async () => {
+    if (state.tokenRotating) return
+    if (!state.pairing?.tokenAvailable || !state.pairing?.running) {
+      toast("桥接尚未启动，无法重新生成 Token")
+      return
+    }
+    const confirmed = await confirmAction({
+      title: "重新生成 Token？",
+      message: "旧 Token 会立即失效，当前已配对的浏览器扩展需要到扩展选项页填入新 Token，再点击“保存并测试连接”。",
+      confirmLabel: "重新生成",
+      danger: true,
+    })
+    if (!confirmed) return
+    state.tokenRotating = true
+    const statusEl = $("#pair-token-status")
+    setStatusText(statusEl, "正在重新生成…", "")
+    renderPairing(state.pairing)
+    try {
+      const result = await api.pairingRotateToken()
+      state.tokenRotating = false
+      if (result?.ok) {
+        hidePairingToken()
+        await refreshPairing()
+        setStatusText(statusEl, "已生成新 Token，请在扩展选项页重新填入。", "ok")
+        toast("Token 已重新生成")
+      } else {
+        renderPairing(state.pairing)
+        setStatusText(statusEl, result?.message || "重新生成 Token 失败", "error")
+        toast(result?.message || "重新生成 Token 失败")
+      }
+    } catch {
+      state.tokenRotating = false
+      renderPairing(state.pairing)
+      setStatusText(statusEl, "重新生成 Token 失败，请查看日志。", "error")
+      toast("重新生成 Token 失败")
+    }
   })
   $("#open-data-btn")?.addEventListener("click", async () => {
     const response = await api.openDataFolder()
@@ -2265,11 +2368,39 @@ function wireEvents() {
   })
 }
 
+function initAutoHideScrollbars() {
+  const timers = new WeakMap()
+  const hideDelay = 650
+  const activate = (target) => {
+    let el = target
+    if (el === document || el === document.documentElement || el === document.body) el = document.documentElement
+    if (!(el instanceof HTMLElement)) return
+    el.classList.add("is-scrolling")
+    const previous = timers.get(el)
+    if (previous) clearTimeout(previous)
+    timers.set(
+      el,
+      setTimeout(() => {
+        el.classList.remove("is-scrolling")
+        timers.delete(el)
+      }, hideDelay),
+    )
+  }
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      activate(event.target)
+    },
+    true,
+  )
+}
+
 async function boot() {
   if (!api) {
     document.body.innerHTML = `<main style="padding:40px;font-family:sans-serif">应用初始化失败：preload 接口不可用。</main>`
     return
   }
+  initAutoHideScrollbars()
   wireEvents()
   api.onHistoryChanged?.(() => {
     if (state.currentPage === "history") {
@@ -2281,7 +2412,15 @@ async function boot() {
   setInterval(() => {
     if (document.hidden) return
     if (state.currentPage === "history") refreshHistory({ silent: true, reason: "poll" })
+    else if (state.currentPage === "pairing") {
+      refreshPairing({ withProxy: false }).catch(() => undefined)
+    }
   }, POLL_INTERVAL_MS)
+
+  setInterval(() => {
+    if (document.hidden || state.currentPage !== "pairing") return
+    refreshPairing({ withProxy: false }).catch(() => undefined)
+  }, 4000)
 
   const bootstrap = await api.bootstrap()
   state.bootstrap = bootstrap
@@ -2305,7 +2444,7 @@ async function boot() {
   if (bootstrap.portConflict?.occupied) {
     toast(`端口 ${bootstrap.portConflict.port} 被占用，桥接已自动改用端口 ${bootstrap.bridge?.port ?? ""}`)
   } else if (state.proxy?.needsLoopbackBypass) {
-    toast("系统代理尚未放行本机地址，请到 Pairing 页面加入直连白名单")
+    toast("系统代理未放行本机地址，请到 Pairing 页面处理")
   }
 }
 

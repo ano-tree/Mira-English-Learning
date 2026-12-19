@@ -320,3 +320,41 @@ code {
     flex-direction: column;
   }
 }
+
+/* Auto-hide scrollbar: visible only while scrolling. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.28s ease;
+}
+html.is-scrolling::-webkit-scrollbar-thumb,
+html.is-scrolling *::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.28);
+}
+html.is-scrolling {
+  scrollbar-color: rgba(15, 23, 42, 0.28) transparent;
+}
+@media (prefers-color-scheme: dark) {
+  html.is-scrolling::-webkit-scrollbar-thumb,
+  html.is-scrolling *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+  }
+  html.is-scrolling {
+    scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+  }
+}

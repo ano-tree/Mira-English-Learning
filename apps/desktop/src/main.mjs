@@ -25,6 +25,9 @@ let legacyImportInFlight = false
 let historyNotifyTimer = null
 let systemProxy = null
 let proxyEnsureInFlight = false
+let pairingRotateInFlight = false
+let dictionaryImportInFlight = false
+let bridgeActivity = createEmptyBridgeActivity()
 let shutdownComplete = false
 let shuttingDown = false
 
@@ -42,6 +45,33 @@ async function shutdown() {
     logger?.warn("database close failed", { error: error instanceof Error ? error.message : String(error) })
   }
   logger?.info("app stopped")
+}
+
+const EXTENSION_ACTIVE_MS = 90_000
+
+function createEmptyBridgeActivity() {
+  return { lastSeenAt: null, lastVersion: null, lastRoute: null, lastAuthFailureAt: null }
+}
+
+function recordBridgeEvent(event) {
+  if (!event || typeof event !== "object") return
+  if (event.type === "heartbeat" || event.type === "request") {
+    bridgeActivity.lastSeenAt = event.at
+    bridgeActivity.lastRoute = event.route || null
+    if (event.type === "heartbeat" && event.version) bridgeActivity.lastVersion = event.version
+    return
+  }
+  if (event.type === "auth_failed") {
+    bridgeActivity.lastAuthFailureAt = event.at
+  }
+}
+
+function pairingActivitySnapshot() {
+  const lastSeenMs = bridgeActivity.lastSeenAt ? Date.parse(bridgeActivity.lastSeenAt) : NaN
+  return {
+    ...bridgeActivity,
+    active: Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs <= EXTENSION_ACTIVE_MS,
+  }
 }
 
 function notifyHistoryChanged(reason) {
@@ -108,12 +138,28 @@ function opError(error, fallbackMessage = "操作失败，请稍后重试。") {
 async function dictionaryReport() {
   const defaultPath = core.paths.resolveDictionaryPath()
   const report = core.dictionaryInfo.inspectDictionary(activeDictionaryPath)
+  let added = []
+  try {
+    added = (await core.dictionaryLibrary.listAddedDictionaries(database)).map((info) => ({
+      id: info.id,
+      name: info.name,
+      subtitle: info.source === "sqlite" ? "SQLite 词典" : "MDX 导入词典",
+      role: "added",
+      status: "ready",
+      entries: info.entries,
+      sizeBytes: info.sizeBytes,
+      importedAt: info.importedAt,
+    }))
+  } catch (error) {
+    logger?.warn("added dictionary list failed", { error: error instanceof Error ? error.message : String(error) })
+  }
   return {
     ...report,
     defaultPath,
     isCustom: path.resolve(activeDictionaryPath) !== path.resolve(defaultPath),
     dictionaryAvailable: Boolean(bridgeHandle?.dictionaryAvailable),
     bridgePort: bridgeHandle?.port ?? null,
+    added,
   }
 }
 
@@ -132,6 +178,7 @@ async function restartBridgeForDictionary(nextPath, reason) {
       dictionaryPath: activeDictionaryPath,
       logger,
       onChange: (changeReason) => notifyHistoryChanged(changeReason),
+      onBridgeEvent: recordBridgeEvent,
       generate: (prompt) =>
         core.aiRuntime.generateWithDefaultModel(
           { database, secretStore, sessionId: providerSessionId, logger },
@@ -280,6 +327,7 @@ function registerIpc() {
         dictionaryAvailable: false,
         error: bridgeError,
         portConflict: bridgePortConflict,
+        activity: pairingActivitySnapshot(),
       }
     }
     const healthy = await probeBridgeHealth(bridgeHandle.url)
@@ -292,6 +340,7 @@ function registerIpc() {
       dictionaryAvailable: bridgeHandle.dictionaryAvailable,
       error: null,
       portConflict: bridgePortConflict,
+      activity: pairingActivitySnapshot(),
     }
   })
 
@@ -301,6 +350,29 @@ function registerIpc() {
     if (!bridgeHandle?.token) return { ok: false, message: "桥接尚未启动。" }
     clipboard.writeText(bridgeHandle.token)
     return { ok: true }
+  })
+
+  ipcMain.handle("pairing:rotate-token", async () => {
+    if (pairingRotateInFlight) return { ok: false, code: "IN_PROGRESS", message: "正在重新生成，请稍候。" }
+    if (!bridgeHandle) return { ok: false, code: "BRIDGE_NOT_RUNNING", message: "桥接尚未启动，无法重新生成 Token。" }
+    pairingRotateInFlight = true
+    try {
+      const token = await core.bridgeRuntime.rotateBridgeToken(database)
+      bridgeTokenCache = token
+      const bridge = await restartBridgeForDictionary(activeDictionaryPath, "token-rotate")
+      if (!bridge.running) {
+        logger.error("bridge restart failed after token rotation", { error: bridge.error })
+        return { ok: false, code: "BRIDGE_RESTART_FAILED", message: "Token 已更新，但桥接重启失败，请重启软件。" }
+      }
+      bridgeActivity = createEmptyBridgeActivity()
+      logger.info("bridge token rotated", { port: bridge.port, dictionaryAvailable: bridge.dictionaryAvailable })
+      return { ok: true, bridge: { port: bridge.port, dictionaryAvailable: bridge.dictionaryAvailable } }
+    } catch (error) {
+      logger.error("bridge token rotation failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "UNEXPECTED", message: "重新生成 Token 失败，请查看日志。" }
+    } finally {
+      pairingRotateInFlight = false
+    }
   })
 
   ipcMain.handle("proxy:status", async () => {
@@ -413,6 +485,92 @@ function registerIpc() {
     const bridge = await restartBridgeForDictionary(defaultPath, "dictionary-default")
     logger.info("dictionary path reset", { dictionaryAvailable: bridge.dictionaryAvailable })
     return { ok: true, report: await dictionaryReport(), bridge }
+  })
+
+  ipcMain.handle("dictionary:pick-files", async () => {
+    if (!mainWindow) return { ok: false, canceled: true, message: "窗口不可用。" }
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: "选择词典文件",
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "词典文件", extensions: ["mdx", "sqlite", "sqlite3", "db"] }],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true }
+    return { ok: true, paths: picked.filePaths.map((item) => path.resolve(item)) }
+  })
+
+  ipcMain.handle("dictionary:pick-folder", async () => {
+    if (!mainWindow) return { ok: false, canceled: true, message: "窗口不可用。" }
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: "选择词典文件夹",
+      properties: ["openDirectory"],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true }
+    const folder = path.resolve(picked.filePaths[0])
+    const files = core.dictionaryLibrary.scanDictionaryFolder(folder)
+    return { ok: true, folder, paths: files }
+  })
+
+  ipcMain.handle("dictionary:add-files", async (_event, rawPaths) => {
+    if (dictionaryImportInFlight) {
+      return { ok: false, code: "IMPORT_IN_PROGRESS", message: "正在添加词典，请稍候。" }
+    }
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      return { ok: false, code: "INVALID_INPUT", message: "请选择词典文件。" }
+    }
+    const inputPaths = rawPaths
+      .filter((item) => typeof item === "string" && item.trim().length > 0)
+      .slice(0, 100)
+      .map((item) => path.resolve(item))
+    if (inputPaths.length === 0) return { ok: false, code: "INVALID_INPUT", message: "请选择词典文件。" }
+    dictionaryImportInFlight = true
+    try {
+      const destDir = path.join(paths.dataDir, "dictionaries")
+      const added = []
+      const skipped = []
+      const failed = []
+      for (const sourcePath of inputPaths) {
+        const file = path.basename(sourcePath)
+        let result
+        try {
+          result = await core.dictionaryLibrary.importDictionaryFile(database, {
+            sourcePath,
+            dataDir: paths.dataDir,
+            destDir,
+            logger,
+          })
+        } catch (error) {
+          result = { ok: false, error: error instanceof Error ? error.message : String(error) }
+        }
+        if (result.ok && result.info) {
+          const entry = { name: result.info.name, entries: result.info.entries, file }
+          if (result.skipped) {
+            skipped.push(entry)
+            logger.info("dictionary add skipped", { id: result.info.id })
+          } else {
+            added.push(entry)
+            logger.info("dictionary added", { id: result.info.id, entries: result.info.entries, source: result.info.source })
+          }
+        } else {
+          failed.push({ file, message: result.error || "添加失败" })
+          logger.warn("dictionary add failed", { file, error: result.error || "unknown" })
+        }
+      }
+      let bridge = null
+      if (added.length > 0) {
+        bridge = await restartBridgeForDictionary(activeDictionaryPath, "dictionary-added")
+      }
+      return {
+        ok: failed.length === 0,
+        added,
+        skipped,
+        failed,
+        report: await dictionaryReport(),
+        bridge,
+        message: failed.length === 0 ? "词典已添加。" : failed.length === inputPaths.length ? "词典添加失败。" : "部分词典未能添加。",
+      }
+    } finally {
+      dictionaryImportInFlight = false
+    }
   })
 
   // ---------------- Model settings ----------------
@@ -677,6 +835,7 @@ async function boot() {
     loadCore("backup.ts"),
     loadCore("goal.ts"),
     loadCore("dictionary-info.ts"),
+    loadCore("dictionary-library.ts"),
     loadCore("providers.ts"),
     loadCore("ai-adapter.ts"),
     loadCore("secrets.ts"),
@@ -694,6 +853,7 @@ async function boot() {
     backupModule,
     goalModule,
     dictionaryInfoModule,
+    dictionaryLibraryModule,
     providersModule,
     aiAdapterModule,
     secretsModule,
@@ -757,6 +917,7 @@ async function boot() {
       dictionaryPath: activeDictionaryPath,
       logger,
       onChange: (reason) => notifyHistoryChanged(reason),
+      onBridgeEvent: recordBridgeEvent,
       generate: (prompt) =>
         aiRuntimeModule.generateWithDefaultModel(
           { database, secretStore, sessionId: providerSessionId, logger },
@@ -787,6 +948,7 @@ async function boot() {
     resolveLegacyOpenCodeDbPath: pathsModule.resolveLegacyOpenCodeDbPath,
     goal: goalModule,
     dictionaryInfo: dictionaryInfoModule,
+    dictionaryLibrary: dictionaryLibraryModule,
     providers: providersModule,
     aiAdapter: aiAdapterModule,
     aiRuntime: aiRuntimeModule,

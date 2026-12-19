@@ -48,6 +48,11 @@ function startMockBridge() {
       json(401, { error: { code: "UNAUTHORIZED", message: "Invalid or missing bridge token." } })
       return
     }
+    if (url.pathname === "/v1/heartbeat") {
+      state.heartbeats = (state.heartbeats || 0) + 1
+      json(200, { ok: true, serverTime: new Date().toISOString() })
+      return
+    }
     if (url.pathname === "/v1/status") {
       json(200, { ok: true, version: "0.1.0-mock", eventCount: state.requests.filter((r) => r.path !== "/v1/status").length, goal: "能流畅阅读英文资料，并把英语用到自己的日常学习或工作中。", bridgeUrl: `http://127.0.0.1:${BRIDGE_PORT}` })
       return

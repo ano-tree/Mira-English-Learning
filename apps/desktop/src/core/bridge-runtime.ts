@@ -1,11 +1,11 @@
 import fs from "node:fs"
 import { randomBytes } from "node:crypto"
-import { startBridge } from "../../../../packages/plugin/src/core/bridge.ts"
+import { startBridge, type BridgeObservedEvent } from "../../../../packages/plugin/src/core/bridge.ts"
 import { DEFAULT_BRIDGE_PORT } from "../../../../packages/plugin/src/core/constants.ts"
 import { ServiceError } from "../../../../packages/plugin/src/core/service.ts"
 import { APP_VERSION } from "./paths.ts"
-import { Dictionary } from "../../../../packages/plugin/src/core/dictionary.ts"
 import { VocabService } from "../../../../packages/plugin/src/core/service.ts"
+import { DictionaryLibrary, listAddedDictionaries } from "./dictionary-library.ts"
 import type { LocalDatabase } from "./db.ts"
 import type { Logger } from "./logger.ts"
 import { getSetting, setSetting } from "./repository.ts"
@@ -29,6 +29,14 @@ export async function ensureBridgeToken(database: LocalDatabase): Promise<string
   })
 }
 
+export async function rotateBridgeToken(database: LocalDatabase): Promise<string> {
+  return database.write((db) => {
+    const token = randomBytes(16).toString("hex")
+    setSetting(db, "bridgeToken", token)
+    return token
+  })
+}
+
 export async function startAppBridge(options: {
   database: LocalDatabase
   dictionaryPath: string
@@ -36,20 +44,17 @@ export async function startAppBridge(options: {
   logger?: Logger
   onChange?: (reason: string) => void
   generate?: (prompt: string) => Promise<string>
+  onBridgeEvent?: (event: BridgeObservedEvent) => void
 }): Promise<AppBridgeHandle> {
   const { database, dictionaryPath, logger } = options
   const token = await ensureBridgeToken(database)
 
-  let dictionary: Dictionary | undefined
-  if (fs.existsSync(dictionaryPath)) {
-    try {
-      dictionary = new Dictionary(dictionaryPath)
-    } catch (error) {
-      logger?.warn("local dictionary unavailable", { error: error instanceof Error ? error.message : String(error) })
-    }
-  } else {
+  if (!fs.existsSync(dictionaryPath)) {
     logger?.warn("local dictionary file not found", { path: dictionaryPath })
   }
+  const added = await listAddedDictionaries(database).catch(() => [])
+  const library = new DictionaryLibrary({ primaryPath: dictionaryPath, added, logger })
+  const dictionary = library.available ? library : undefined
 
   const generate =
     options.generate ??
@@ -89,6 +94,7 @@ export async function startAppBridge(options: {
     token,
     port: preferredPort,
     version: APP_VERSION,
+    onEvent: options.onBridgeEvent,
     logger: (level, message, data) => {
       const log = logger?.[level] ?? logger?.info
       log?.(`bridge: ${message}`, data)

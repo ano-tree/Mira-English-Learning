@@ -4,6 +4,8 @@ const BRIDGE_NAME = "english-vocab-bridge"
 const DEFAULT_PORTS = Array.from({ length: 10 }, (_, index) => 37821 + index)
 const CONFIG_KEY = "vocabConfig"
 const REQUEST_TIMEOUT_MS = 95_000
+const HEARTBEAT_ALARM = "englishLearningHeartbeat"
+const HEARTBEAT_PERIOD_MINUTES = 1
 
 function normalizeBase(value) {
   const raw = typeof value === "string" ? value.trim() : ""
@@ -70,6 +72,44 @@ async function discoverBridge(preferredUrl) {
     if (health) return { base, health }
   }
   return null
+}
+
+async function sendHeartbeat() {
+  try {
+    const config = await getConfig()
+    if (!config.token) return
+    const target = await discoverBridge(config.bridgeUrl)
+    if (!target) return
+    if (target.base !== config.bridgeUrl) {
+      config.bridgeUrl = target.base
+      await saveConfig(config).catch(() => undefined)
+    }
+    const version = chrome.runtime.getManifest().version
+    await fetchWithTimeout(
+      `${target.base}/v1/heartbeat`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+        body: JSON.stringify({ version }),
+      },
+      2500,
+    )
+  } catch {
+    // Heartbeat failures are expected while the app is closed or the token was rotated.
+  }
+}
+
+function ensureHeartbeatAlarm() {
+  if (!chrome.alarms) return
+  try {
+    chrome.alarms.get(HEARTBEAT_ALARM, (existing) => {
+      if (chrome.runtime.lastError || !existing) {
+        chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: HEARTBEAT_PERIOD_MINUTES })
+      }
+    })
+  } catch {
+    // Alarms unavailable in a minimal test environment.
+  }
 }
 
 async function callBridge({ method = "GET", path, body, timeoutMs = REQUEST_TIMEOUT_MS }) {
@@ -153,6 +193,7 @@ async function handleTest(input) {
   }
   const result = await callBridge({ method: "GET", path: "/v1/status" })
   if (!result.ok) return result
+  void sendHeartbeat()
   return {
     ok: true,
     bridgeUrl: target.base,
@@ -191,3 +232,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.action.onClicked.addListener(() => {
   chrome.runtime.openOptionsPage()
 })
+
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm?.name === HEARTBEAT_ALARM) void sendHeartbeat()
+})
+chrome.runtime.onInstalled?.addListener(() => {
+  ensureHeartbeatAlarm()
+  void sendHeartbeat()
+})
+chrome.runtime.onStartup?.addListener(() => {
+  ensureHeartbeatAlarm()
+  void sendHeartbeat()
+})
+ensureHeartbeatAlarm()
+void sendHeartbeat()

@@ -4,6 +4,11 @@ import { BRIDGE_NAME, BRIDGE_PORT_SPAN, DEFAULT_BRIDGE_PORT, VERSION } from "./c
 import { ServiceError, type VocabService } from "./service.ts"
 import type { ActionInput, AskInput } from "./types.ts"
 
+export type BridgeObservedEvent =
+  | { type: "auth_failed"; at: string; route: string }
+  | { type: "request"; at: string; route: string }
+  | { type: "heartbeat"; at: string; route: string; version?: string }
+
 export interface BridgeOptions {
   service: VocabService
   token: string
@@ -11,6 +16,7 @@ export interface BridgeOptions {
   host?: string
   version?: string
   logger?: (level: "debug" | "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void
+  onEvent?: (event: BridgeObservedEvent) => void
 }
 
 export interface BridgeHandle {
@@ -99,6 +105,14 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
   const service = options.service
   let boundPort = 0
 
+  function emitObserved(event: BridgeObservedEvent): void {
+    try {
+      options.onEvent?.(event)
+    } catch {
+      // Observation callbacks must never affect bridge responses.
+    }
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined
     if (!allowedOrigin(origin)) {
@@ -134,12 +148,33 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
     }
 
     if (!authorized(req, token)) {
+      emitObserved({ type: "auth_failed", at: new Date().toISOString(), route: url.pathname })
       res.setHeader("WWW-Authenticate", "Bearer")
       sendJson(res, 401, { error: { code: "UNAUTHORIZED", message: "Invalid or missing bridge token." } }, cors)
       return
     }
 
     try {
+      if (url.pathname === "/v1/heartbeat") {
+        if (method !== "POST") {
+          sendJson(res, 405, { error: { code: "METHOD_NOT_ALLOWED", message: "Use POST." } }, cors)
+          return
+        }
+        const body = await readJson(req)
+        const rawVersion = typeof body.version === "string" ? body.version.trim().slice(0, 64) : ""
+        const at = new Date().toISOString()
+        emitObserved({
+          type: "heartbeat",
+          at,
+          route: url.pathname,
+          ...(rawVersion ? { version: rawVersion } : {}),
+        })
+        sendJson(res, 200, { ok: true, serverTime: at }, cors)
+        return
+      }
+
+      emitObserved({ type: "request", at: new Date().toISOString(), route: url.pathname })
+
       if (url.pathname === "/v1/status" && method === "GET") {
         const status = await service.status()
         sendJson(res, 200, { ok: true, ...status, bridgeUrl: `http://${host}:${boundPort}` }, cors)

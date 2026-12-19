@@ -17,7 +17,7 @@
 
   function providerLabel(result) {
     return result && result.provider === "dictionary"
-      ? DICTIONARY_LABELS[result.source] || "词典"
+      ? result.sourceLabel || DICTIONARY_LABELS[result.source] || "词典"
       : "AI"
   }
 
@@ -67,7 +67,19 @@
   width: 344px; max-width: calc(100vw - 16px); max-height: var(--ev-result-max, 420px); padding: 16px 16px 13px;
   background: var(--ev-surface); color: var(--ev-fg); border: 1px solid var(--ev-border); border-radius: 16px;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), 0 14px 34px -10px rgba(15, 23, 42, 0.22), 0 32px 64px -24px rgba(15, 23, 42, 0.28);
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; animation: ev-in 0.14s ease-out;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: transparent transparent; animation: ev-in 0.14s ease-out;
+}
+.ev-result::-webkit-scrollbar { width: 7px; height: 7px; background: transparent; }
+.ev-result::-webkit-scrollbar-track, .ev-result::-webkit-scrollbar-corner { background: transparent; }
+.ev-result::-webkit-scrollbar-thumb {
+  background: transparent; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box;
+  transition: background-color 0.28s ease;
+}
+.ev-result.is-scrolling { scrollbar-color: rgba(15, 23, 42, 0.26) transparent; }
+.ev-result.is-scrolling::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.28); }
+@media (prefers-color-scheme: dark) {
+  .ev-result.is-scrolling { scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
+  .ev-result.is-scrolling::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.3); }
 }
 .ev-result[hidden] { display: none; }
 @keyframes ev-in { from { opacity: 0; transform: translateY(3px) scale(0.985); } to { opacity: 1; transform: none; } }
@@ -319,6 +331,16 @@
       result.hidden = true
       result.setAttribute("role", "region")
       result.setAttribute("aria-live", "polite")
+      let resultScrollTimer = 0
+      result.addEventListener(
+        "scroll",
+        () => {
+          result.classList.add("is-scrolling")
+          clearTimeout(resultScrollTimer)
+          resultScrollTimer = setTimeout(() => result.classList.remove("is-scrolling"), 650)
+        },
+        { passive: true },
+      )
       float.appendChild(result)
       els = { host, shadow, hlLayer, float, toolbar, result }
       if (typeof ResizeObserver !== "undefined") {
@@ -681,12 +703,13 @@
     reposition()
   }
 
-  function appendSavedFooter(dictionarySource) {
+  function appendSavedFooter(dictionarySource, dictionaryLabel) {
     const saved = el("div", "ev-saved")
     const temp = document.createElement("span")
     temp.innerHTML = ICONS.check
     saved.appendChild(temp.firstElementChild)
-    const suffix = dictionarySource ? ` · ${DICTIONARY_LABELS[dictionarySource] || "词典"}` : ""
+    const label = dictionaryLabel || DICTIONARY_LABELS[dictionarySource] || "词典"
+    const suffix = dictionarySource ? ` · ${label}` : ""
     saved.appendChild(document.createTextNode(`Saved to English Learning${suffix}`))
     els.result.appendChild(saved)
   }
@@ -907,7 +930,7 @@
       noteEl.appendChild(document.createTextNode(note))
       els.result.appendChild(noteEl)
     }
-    appendSavedFooter(isDictionary ? result.source : undefined)
+    appendSavedFooter(isDictionary ? result.source : undefined, isDictionary ? result.sourceLabel : undefined)
     showResultPanel()
   }
 
