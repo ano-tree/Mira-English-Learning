@@ -28,6 +28,32 @@ const state = {
   legacyBusy: false,
   currentPage: "history",
   toastTimer: null,
+  confirmResolver: null,
+  goal: { goal: "", updatedAt: "" },
+  goalLoaded: false,
+  goalDirty: false,
+  goalSaving: false,
+  dictionary: null,
+  dictionaryLoaded: false,
+  models: { presets: [], providers: [], defaultModel: null, defaultModelValid: false, defaultModelLabel: null },
+  modelsLoaded: false,
+  modelUi: {
+    selectedProviderId: null,
+    mode: "detail",
+    keyShown: false,
+    keyFromStore: false,
+    menuOpen: false,
+    addingModel: false,
+    editingModelId: null,
+    formError: "",
+    paneStatus: "",
+    paneStatusKind: "",
+    keyStatus: "",
+    keyStatusKind: "",
+    testBusy: false,
+    draftNewModel: { modelId: "", tags: "" },
+    editDraft: { modelId: "", tags: "" },
+  },
 }
 
 const $ = (selector, root = document) => root.querySelector(selector)
@@ -598,7 +624,10 @@ function applySidebarBridgeStatus(pairing) {
     topDot?.classList.add("is-ready")
     title.textContent = "桥接已连接"
     sub.textContent = `127.0.0.1:${pairing.port}`
-    topbar.textContent = `桥接在线 · 端口 ${pairing.port}`
+    const conflict = pairing?.portConflict || state.bootstrap?.portConflict
+    topbar.textContent = conflict?.occupied
+      ? `桥接在线 · 端口 ${pairing.port}（${conflict.port} 被占用）`
+      : `桥接在线 · 端口 ${pairing.port}`
   } else if (pairing?.running) {
     dot.classList.add("is-warn")
     topDot?.classList.add("is-warn")
@@ -617,6 +646,20 @@ function applySidebarBridgeStatus(pairing) {
 function renderPairing(pairing) {
   state.pairing = pairing
   applySidebarBridgeStatus(pairing)
+  const conflict = pairing?.portConflict || state.bootstrap?.portConflict
+  const portWarning = $("#port-warning")
+  const portWarningText = $("#port-warning-text")
+  if (portWarning && portWarningText) {
+    if (conflict?.occupied) {
+      const activePort = pairing?.port ?? state.bootstrap?.bridge?.port ?? "—"
+      portWarning.hidden = false
+      portWarningText.textContent = conflict.legacyBridge
+        ? `端口 ${conflict.port} 被旧版 OpenCode english-vocab 插件占用，当前桥接已改用端口 ${activePort}。请停用旧插件或退出 OpenCode 后重启本软件。`
+        : `端口 ${conflict.port} 被其它程序占用，当前桥接已自动改用端口 ${activePort}。请关闭占用该端口的程序后重启本软件。`
+    } else {
+      portWarning.hidden = true
+    }
+  }
   const pill = $("#pair-status-pill")
   const label = $("#pair-status-label")
   const health = $("#pair-health-pill")
@@ -751,8 +794,1077 @@ async function runLegacyImport(origin) {
   }
 }
 
+/* ---------------- M3: confirm modal ---------------- */
+
+function confirmAction({ title, message, confirmLabel = "确认", danger = false }) {
+  const backdrop = $("#confirm-backdrop")
+  if (!backdrop) return Promise.resolve(false)
+  $("#confirm-title").textContent = title
+  $("#confirm-message").textContent = message
+  const ok = $("#confirm-ok")
+  ok.textContent = confirmLabel
+  ok.classList.toggle("is-danger", Boolean(danger))
+  backdrop.hidden = false
+  ok.focus()
+  return new Promise((resolve) => {
+    state.confirmResolver = resolve
+  })
+}
+
+function finishConfirm(result) {
+  const backdrop = $("#confirm-backdrop")
+  if (backdrop) backdrop.hidden = true
+  const resolver = state.confirmResolver
+  state.confirmResolver = null
+  resolver?.(result)
+}
+
+/* ---------------- M3: Goal ---------------- */
+
+function updateGoalCount() {
+  const textarea = $("#goal-text")
+  const counter = $("#goal-count")
+  if (textarea && counter) counter.textContent = String(textarea.value.length)
+}
+
+function renderGoal() {
+  const textarea = $("#goal-text")
+  const status = $("#goal-save-status")
+  if (!textarea) return
+  textarea.value = state.goal?.goal || ""
+  updateGoalCount()
+  if (status) {
+    status.classList.remove("is-ok", "is-error")
+    if (state.goal?.updatedAt) {
+      status.textContent = `已从本地数据读取 · 上次保存 ${formatFullTime(state.goal.updatedAt)}`
+    } else {
+      status.textContent = "尚未设置学习目标。"
+    }
+  }
+}
+
+async function loadGoal(force = false) {
+  if (state.goalLoaded && state.goalDirty && !force) return
+  try {
+    const profile = await api.goalGet()
+    state.goal = profile || { goal: "", updatedAt: "" }
+    state.goalLoaded = true
+    state.goalDirty = false
+    renderGoal()
+  } catch (error) {
+    setStatusText($("#goal-save-status"), "读取学习目标失败，请稍后重试。", "error")
+  }
+}
+
+async function saveGoalFromUi() {
+  if (state.goalSaving) return
+  const textarea = $("#goal-text")
+  const status = $("#goal-save-status")
+  const button = $("#goal-save-btn")
+  const text = textarea ? textarea.value : ""
+  if (!text.trim()) {
+    setStatusText(status, "学习目标不能为空。", "error")
+    toast("学习目标不能为空")
+    return
+  }
+  if (text.length > 1000) {
+    setStatusText(status, "学习目标不能超过 1000 个字符。", "error")
+    return
+  }
+  state.goalSaving = true
+  if (button) button.disabled = true
+  setStatusText(status, "正在保存…", "")
+  try {
+    const result = await api.goalSave(text)
+    if (result?.ok) {
+      state.goal = { goal: result.goal, updatedAt: result.updatedAt }
+      state.goalDirty = false
+      if (textarea) textarea.value = result.goal
+      updateGoalCount()
+      setStatusText(status, `已保存 · ${formatFullTime(result.updatedAt)}`, "ok")
+      toast("学习目标已保存")
+    } else {
+      setStatusText(status, result?.message || "保存学习目标失败。", "error")
+      toast(result?.message || "保存学习目标失败")
+    }
+  } catch {
+    setStatusText(status, "保存学习目标失败，请查看日志。", "error")
+    toast("保存学习目标失败")
+  } finally {
+    state.goalSaving = false
+    if (button) button.disabled = false
+  }
+}
+
+/* ---------------- M3: Dictionary ---------------- */
+
+function formatNumber(value) {
+  const number = Number(value ?? 0)
+  return Number.isFinite(number) ? number.toLocaleString("en-US") : "—"
+}
+
+function dictionaryCardHtml(card) {
+  const ready = card.status === "ready"
+  const glyph = card.id === "oald" ? "Aa" : card.id === "merriam" ? "W" : "搭"
+  const glyphClass = card.id === "merriam" ? "dict-glyph alt" : card.id === "collocations" ? "dict-glyph soft" : "dict-glyph"
+  const pillClass = ready && card.role !== "bonus" ? "pill good" : "pill"
+  const pillText = ready
+    ? card.role === "primary"
+      ? "Active · primary"
+      : card.role === "secondary"
+        ? "Active · secondary"
+        : "Imported · bonus"
+    : "Unavailable"
+  let numbers = "<span>—</span>"
+  if (ready && card.id === "collocations") {
+    numbers = `<span><b>${formatNumber(card.pairs)}</b> pairs</span><span><b>${formatNumber(card.keys)}</b> keys</span>`
+  } else if (ready) {
+    numbers = `<span><b>${formatNumber(card.entries)}</b> entries</span><span><b>${formatNumber(card.aliases)}</b> aliases</span>`
+  }
+  const roleLabel =
+    card.role === "primary" ? "查询顺序 1 · 优先" : card.role === "secondary" ? "查询顺序 2 · 补充" : "汉英反查 · 辅项"
+  const statusText = ready ? roleLabel : "未加载"
+  return `
+    <article class="dict-card${card.role === "primary" ? " is-primary" : ""}${ready ? "" : " is-unavailable"}">
+      <div class="dict-card-top"><span class="${glyphClass}">${glyph}</span><span class="${pillClass}"><i></i>${pillText}</span></div>
+      <h3 class="dict-name">${escapeHtml(card.name)}</h3>
+      <p class="dict-sub">${escapeHtml(card.subtitle)}</p>
+      <div class="dict-numbers">${numbers}</div>
+      <div class="dict-card-foot">
+        <span class="dict-size">${escapeHtml(statusText)}</span>
+        <button class="btn subtle" type="button" data-dict-manage>管理</button>
+      </div>
+    </article>
+  `
+}
+
+function renderDictionary(report) {
+  if (!report) return
+  const ok = Boolean(report.ok)
+  const pill = $("#dict-status-pill")
+  const label = $("#dict-status-label")
+  if (pill) {
+    pill.classList.remove("is-connected", "is-warn")
+    pill.classList.add(ok ? "is-connected" : "is-warn")
+  }
+  if (label) {
+    label.textContent = ok ? "本地词典已就绪" : report.status === "missing" ? "未找到词典文件" : "词典读取失败"
+  }
+  const setText = (selector, text) => {
+    const el = $(selector)
+    if (el) el.textContent = text
+  }
+  setText("#dict-total-entries", ok ? formatNumber(report.totals.entries) : "—")
+  setText("#dict-total-aliases", ok ? formatNumber(report.totals.aliases) : "—")
+  setText("#dict-total-collocations", ok ? formatNumber(report.totals.collocations) : "—")
+  setText("#dict-total-size", ok ? report.sizeLabel : report.sizeBytes ? report.sizeLabel : "—")
+  const grid = $("#dict-grid")
+  if (grid) {
+    grid.innerHTML = (report.dictionaries || []).map(dictionaryCardHtml).join("")
+  }
+  setText("#dict-path", report.path || "—")
+  setText("#dict-path-pill", report.isCustom ? "自定义路径" : "默认路径")
+  setText(
+    "#dict-state-text",
+    ok
+      ? `正常 · ${report.dictionaries.filter((card) => card.status === "ready").length} / 3 本词典可用 · 文件 ${report.sizeLabel}`
+      : report.status === "missing"
+        ? "未找到词典文件"
+        : `读取失败：${report.error || "未知错误"}`,
+  )
+  const resetBtn = $("#dict-reset-path-btn")
+  if (resetBtn) resetBtn.disabled = !report.isCustom
+}
+
+async function loadDictionary(force = false) {
+  try {
+    const report = force ? await api.dictionaryRecheck() : await api.dictionaryGet()
+    state.dictionary = report
+    state.dictionaryLoaded = true
+    renderDictionary(report)
+  } catch {
+    setStatusText($("#dict-action-status"), "读取词典信息失败，请查看日志。", "error")
+  }
+}
+
+/* ---------------- M3: Model settings ---------------- */
+
+const ICON_EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.2 9.5-6.2S21.5 12 21.5 12s-3.5 6.2-9.5 6.2S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.7"/></svg>`
+const ICON_COPY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.2a1.7 1.7 0 0 0-1.7-1.7H6.2a1.7 1.7 0 0 0-1.7 1.7v7.6a1.7 1.7 0 0 0 1.7 1.7h2.3"/></svg>`
+const ICON_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.3 9.7a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m13.8 6.2 3 3"/></svg>`
+
+function providerLetter(name) {
+  const text = String(name ?? "").trim()
+  return text ? Array.from(text)[0].toUpperCase() : "?"
+}
+
+function providerStatus(provider) {
+  if (!provider.enabled) return "gray"
+  const hasEnabledModel = provider.models.some((model) => model.enabled)
+  if (provider.hasKey && hasEnabledModel && provider.lastTestStatus === "success") return "green"
+  return "orange"
+}
+
+function selectedProvider() {
+  return state.models.providers.find((provider) => provider.id === state.modelUi.selectedProviderId) || null
+}
+
+function resetModelUiForProvider(providerId, mode = "detail") {
+  const ui = state.modelUi
+  ui.selectedProviderId = providerId
+  ui.mode = mode
+  ui.keyShown = false
+  ui.keyFromStore = false
+  ui.menuOpen = false
+  ui.addingModel = false
+  ui.editingModelId = null
+  ui.formError = ""
+  ui.paneStatus = ""
+  ui.paneStatusKind = ""
+  ui.keyStatus = ""
+  ui.keyStatusKind = ""
+  ui.testBusy = false
+  ui.draftNewModel = { modelId: "", tags: "" }
+  ui.editDraft = { modelId: "", tags: "" }
+}
+
+function endpointPreview(baseUrl, format) {
+  const base = String(baseUrl ?? "").trim().replace(/\/+$/, "")
+  if (!base) return "—"
+  return format === "anthropic" ? `${base}/v1/messages` : `${base}/chat/completions`
+}
+
+function maskProviderKeyInput() {
+  const ui = state.modelUi
+  const input = $("#provider-key-input")
+  if (input) {
+    if (ui.keyFromStore) input.value = ""
+    input.type = "password"
+  }
+  ui.keyShown = false
+  ui.keyFromStore = false
+  const toggle = $('[data-action="toggle-key-eye"]')
+  if (toggle) toggle.setAttribute("aria-label", "显示 API Key")
+}
+
+async function refreshModels({ selectProviderId, mode } = {}) {
+  let data
+  try {
+    data = await api.modelsState()
+  } catch {
+    toast("读取模型设置失败，请查看日志")
+    return
+  }
+  state.models = data
+  state.modelsLoaded = true
+  const ui = state.modelUi
+  if (selectProviderId !== undefined) {
+    if (ui.selectedProviderId !== selectProviderId) resetModelUiForProvider(selectProviderId, mode || "detail")
+    else if (mode) ui.mode = mode
+  } else if (!data.providers.some((provider) => provider.id === ui.selectedProviderId)) {
+    resetModelUiForProvider(data.providers[0]?.id ?? null, "detail")
+  }
+  ui.keyShown = false
+  ui.keyFromStore = false
+  ui.keyFromStore = false
+  ui.menuOpen = false
+  renderModels()
+}
+
+function renderDefaultModelBar() {
+  const data = state.models
+  const select = $("#default-model-select")
+  const warning = $("#default-model-warning")
+  const hint = $("#default-model-hint")
+  if (!select) return
+  const validSelection =
+    data.defaultModelValid && data.defaultModel ? `${data.defaultModel.providerId}::${data.defaultModel.modelId}` : ""
+  let html = `<option value="">${data.providers.length ? "选择默认模型…" : "尚未配置可用模型"}</option>`
+  let optionCount = 0
+  for (const provider of data.providers) {
+    if (!provider.enabled) continue
+    const models = provider.models.filter((model) => model.enabled)
+    if (models.length === 0) continue
+    const groupLabel = `${provider.name}${provider.hasKey ? "" : "（未配置 Key）"}`
+    html += `<optgroup label="${escapeHtml(groupLabel)}">`
+    for (const model of models) {
+      const value = `${provider.id}::${model.modelId}`
+      html += `<option value="${escapeHtml(value)}"${value === validSelection ? " selected" : ""}>${escapeHtml(`${provider.name} · ${model.modelId}`)}</option>`
+      optionCount += 1
+    }
+    html += "</optgroup>"
+  }
+  select.innerHTML = html
+  select.disabled = optionCount === 0
+  if (optionCount === 0) select.value = ""
+  if (warning) {
+    if (data.defaultModel && !data.defaultModelValid) {
+      warning.hidden = false
+      warning.textContent = "之前选择的默认模型已不可用（供应商或模型被停用/删除），请重新选择默认模型。"
+    } else {
+      warning.hidden = true
+    }
+  }
+  if (hint) {
+    hint.textContent =
+      optionCount === 0
+        ? "尚未配置可用的供应商与模型，请先添加供应商并启用模型。"
+        : data.defaultModelValid
+          ? "供 Explain / Ask / Learning / AI 翻译兜底使用"
+          : "请选择一个默认模型，供 Explain / Ask / Learning / AI 翻译兜底使用"
+  }
+}
+
+function renderProviderList() {
+  const list = $("#provider-list")
+  if (!list) return
+  const providers = state.models.providers
+  if (providers.length === 0) {
+    list.innerHTML = `<div class="el-provider-list-empty">还没有配置供应商。<br>点击右上角“添加供应商”开始配置。</div>`
+    return
+  }
+  const rowHtml = (provider) => `
+    <button class="el-provider-row${provider.id === state.modelUi.selectedProviderId && state.modelUi.mode === "detail" ? " is-active" : ""}" type="button" data-provider-id="${escapeHtml(provider.id)}">
+      <span class="el-provider-icon">${escapeHtml(providerLetter(provider.name))}</span>
+      <span class="el-provider-row-name">${escapeHtml(provider.name)}</span>
+      <span class="el-provider-dot is-${providerStatus(provider)}" aria-hidden="true"></span>
+    </button>
+  `
+  const presets = providers.filter((provider) => provider.kind === "preset")
+  const custom = providers.filter((provider) => provider.kind === "custom")
+  let html = ""
+  if (presets.length) {
+    html += `<div class="el-provider-group-label">预置供应商</div>` + presets.map(rowHtml).join("")
+  }
+  if (custom.length) {
+    html += `<div class="el-provider-group-label">自定义供应商</div>` + custom.map(rowHtml).join("")
+  }
+  list.innerHTML = html
+}
+
+function renderAddProviderHtml() {
+  const presets = state.models.presets || []
+  const first = presets[0]
+  const others = presets.slice(1)
+  const card = (preset, extraClass = "") => `
+    <button class="el-add-card${extraClass}" type="button" data-preset="${escapeHtml(preset.key)}">
+      <span class="el-add-card-icon">${escapeHtml(providerLetter(preset.name))}</span>
+      <span class="el-add-card-copy"><b>${escapeHtml(preset.name)}</b><small>${escapeHtml(preset.description)}</small></span>
+      <span class="el-add-card-chevron" aria-hidden="true">›</span>
+    </button>
+  `
+  return `
+    <div class="el-add-head">
+      <button class="el-back-btn" type="button" data-action="back-to-provider">← 添加供应商</button>
+    </div>
+    <div class="el-add-grid">
+      ${first ? `<div class="el-add-group-title">默认推荐</div>${card(first, " is-wide")}` : ""}
+      ${others.length ? `<div class="el-add-group-title">其他预置</div>${others.map((preset) => card(preset)).join("")}` : ""}
+      <div class="el-add-group-title">自定义</div>
+      <button class="el-add-card is-wide" type="button" data-action="create-custom">
+        <span class="el-add-card-icon">＋</span>
+        <span class="el-add-card-copy"><b>创建自定义供应商</b><small>自定义 Base URL、API 格式、API Key 与模型</small></span>
+        <span class="el-add-card-chevron" aria-hidden="true">›</span>
+      </button>
+    </div>
+  `
+}
+
+function buildProviderDetailHtml(provider) {
+  const ui = state.modelUi
+  const preset = state.models.presets.find((item) => item.key === provider.presetKey)
+  const keyPlaceholder = provider.hasKey ? "已保存（点击眼睛查看）" : "输入 API Key"
+  const authHidden = provider.apiFormat === "anthropic" ? "" : " hidden"
+  const statusText = ui.testBusy
+    ? "正在测试连接…"
+    : provider.lastTestStatus === "success"
+      ? `上次测试成功 · ${formatFullTime(provider.lastTestAt)}`
+      : provider.lastTestStatus === "error"
+        ? `上次测试失败：${provider.lastTestError || "未知错误"}`
+        : "尚未测试连接"
+  const testClass = ui.testBusy
+    ? ""
+    : provider.lastTestStatus === "success"
+      ? "is-success"
+      : provider.lastTestStatus === "error"
+        ? "is-error"
+        : ""
+
+  let modelsHtml = ""
+  if (ui.addingModel) {
+    modelsHtml += `
+      <div class="el-model-form" data-form="add-model">
+        <div class="el-model-form-row">
+          <input id="new-model-id" type="text" value="${escapeHtml(ui.draftNewModel.modelId)}" placeholder="模型 ID，例如 deepseek-v4.1-flash" autocomplete="off" />
+          <input id="new-model-tags" type="text" value="${escapeHtml(ui.draftNewModel.tags)}" placeholder="标签，逗号分隔（如 1M, 视觉）" autocomplete="off" />
+        </div>
+        <div class="el-model-form-actions">
+          <button class="btn primary" type="button" data-action="save-new-model">添加</button>
+          <button class="btn ghost" type="button" data-action="cancel-add-model">取消</button>
+        </div>
+      </div>
+    `
+  }
+  if (provider.models.length === 0 && !ui.addingModel) {
+    modelsHtml += `<div class="el-models-empty">当前没有配置模型，添加模型后可在讲解、追问和学习中使用。</div>`
+  }
+  if (provider.models.length > 0) {
+    const rows = provider.models
+      .map((model) => {
+        if (ui.editingModelId === model.id) {
+          return `
+            <div class="el-model-form" data-form="edit-model" data-model-id="${escapeHtml(model.id)}">
+              <div class="el-model-form-row">
+                <input id="edit-model-id" type="text" value="${escapeHtml(ui.editDraft.modelId)}" placeholder="模型 ID" autocomplete="off" />
+                <input id="edit-model-tags" type="text" value="${escapeHtml(ui.editDraft.tags)}" placeholder="标签，逗号分隔" autocomplete="off" />
+              </div>
+              <div class="el-model-form-actions">
+                <button class="btn primary" type="button" data-action="save-edit-model" data-model-id="${escapeHtml(model.id)}">保存</button>
+                <button class="btn ghost" type="button" data-action="cancel-edit-model">取消</button>
+                <button class="el-link-btn" type="button" data-action="delete-model" data-model-id="${escapeHtml(model.id)}">删除模型</button>
+              </div>
+            </div>
+          `
+        }
+        const tags = model.tags.length
+          ? `<span class="el-model-tags">${model.tags.map((tag) => `<span class="el-model-tag">${escapeHtml(tag)}</span>`).join("")}</span>`
+          : ""
+        return `
+          <div class="el-model-row">
+            <span class="el-model-id">${escapeHtml(model.modelId)}${tags}</span>
+            <span class="el-model-actions">
+              <button class="el-icon-btn" type="button" data-action="copy-model-id" data-model-id="${escapeHtml(model.id)}" aria-label="复制模型 ID" title="复制模型 ID">${ICON_COPY}</button>
+              <button class="el-icon-btn" type="button" data-action="edit-model" data-model-id="${escapeHtml(model.id)}" aria-label="编辑模型" title="编辑模型">${ICON_EDIT}</button>
+              <button class="el-switch${model.enabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${model.enabled ? "true" : "false"}" aria-label="启用模型" data-action="toggle-model" data-model-id="${escapeHtml(model.id)}"></button>
+            </span>
+          </div>
+        `
+      })
+      .join("")
+    modelsHtml += `<div class="el-models-box">${rows}</div>`
+  }
+  if (ui.formError) {
+    modelsHtml += `<div class="el-model-form-error">${escapeHtml(ui.formError)}</div>`
+  }
+
+  return `
+    <div class="el-provider-head">
+      <div class="el-provider-title">
+        <span class="el-provider-icon">${escapeHtml(providerLetter(provider.name))}</span>
+        <input class="el-provider-name-input" id="provider-name-input" type="text" value="${escapeHtml(provider.name)}" maxlength="80" aria-label="供应商名称" autocomplete="off" />
+      </div>
+      <div class="el-provider-head-actions">
+        <button class="el-switch${provider.enabled ? " is-on" : ""}" type="button" role="switch" aria-checked="${provider.enabled ? "true" : "false"}" aria-label="启用供应商" data-action="toggle-provider"></button>
+        <button class="el-provider-menu-btn" type="button" aria-label="更多操作" aria-haspopup="menu" data-action="toggle-menu">···</button>
+        ${
+          ui.menuOpen
+            ? `<div class="el-menu" role="menu">
+                <button type="button" role="menuitem" data-action="test-connection">测试连接</button>
+                <button type="button" role="menuitem" data-action="copy-config">复制配置（不含 Key）</button>
+                ${
+                  provider.kind === "preset"
+                    ? `<button type="button" role="menuitem" data-action="reset-provider">重置预置模板</button>`
+                    : `<button type="button" role="menuitem" class="is-danger" data-action="delete-provider">删除供应商</button>`
+                }
+              </div>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="el-field">
+      <label for="provider-base-url">Base URL</label>
+      <input id="provider-base-url" type="text" value="${escapeHtml(provider.baseUrl)}" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" />
+      <div class="el-field-hint">最终请求地址：<code id="provider-endpoint-preview">${escapeHtml(endpointPreview(provider.baseUrl, provider.apiFormat))}</code></div>
+    </div>
+
+    <div class="el-field">
+      <label for="provider-format">API 格式</label>
+      <select id="provider-format">
+        <option value="openai"${provider.apiFormat === "openai" ? " selected" : ""}>OpenAI Chat Completions (/chat/completions)</option>
+        <option value="anthropic"${provider.apiFormat === "anthropic" ? " selected" : ""}>Anthropic Messages (/v1/messages)</option>
+      </select>
+    </div>
+
+    <div class="el-field" id="provider-auth-row"${authHidden}>
+      <label for="provider-auth-style">Anthropic 鉴权方式</label>
+      <select id="provider-auth-style">
+        <option value="x-api-key"${provider.authStyle === "x-api-key" ? " selected" : ""}>x-api-key（通用 Anthropic）</option>
+        <option value="bearer"${provider.authStyle === "bearer" ? " selected" : ""}>Authorization: Bearer（如 OpenCode Go）</option>
+        <option value="both"${provider.authStyle === "both" ? " selected" : ""}>两者都发送</option>
+      </select>
+    </div>
+
+    <div class="el-field">
+      <div class="el-field-label-row">
+        <label for="provider-key-input">API Key</label>
+        <span class="el-key-links">
+          ${preset?.keyUrl ? `<button class="el-link-btn" type="button" data-action="open-key-url">获取 API Key</button>` : ""}
+          ${provider.hasKey ? `<button class="el-link-btn" type="button" data-action="clear-key">清除 Key</button>` : ""}
+        </span>
+      </div>
+      <div class="el-key-row">
+        <input id="provider-key-input" type="password" value="" placeholder="${escapeHtml(keyPlaceholder)}" autocomplete="new-password" spellcheck="false" />
+        <button class="el-icon-btn" type="button" data-action="toggle-key-eye" aria-label="显示 API Key" title="显示/隐藏 API Key">${ICON_EYE}</button>
+      </div>
+      <div class="el-key-actions">
+        <button class="btn ghost" type="button" data-action="save-key">保存 Key</button>
+        <span class="el-key-status${ui.keyStatusKind ? ` is-${ui.keyStatusKind}` : ""}" id="provider-key-status">${escapeHtml(ui.keyStatus)}</span>
+      </div>
+    </div>
+
+    <div class="el-models-head">
+      <h4>模型列表</h4>
+      <button class="btn subtle" type="button" data-action="start-add-model">＋ 添加模型</button>
+    </div>
+    ${modelsHtml}
+
+    <div class="el-test-row">
+      <button class="btn ghost" type="button" data-action="test-connection"${ui.testBusy ? " disabled" : ""}>${ui.testBusy ? "测试中…" : "测试连接"}</button>
+      <span class="el-test-status${testClass ? ` ${testClass}` : ""}" id="provider-test-status">${escapeHtml(statusText)}</span>
+    </div>
+    <p class="el-pane-status${ui.paneStatusKind ? ` is-${ui.paneStatusKind}` : ""}" id="provider-pane-status" role="status">${escapeHtml(ui.paneStatus)}</p>
+  `
+}
+
+function renderProviderPane() {
+  const pane = $("#provider-pane")
+  if (!pane) return
+  const ui = state.modelUi
+  if (ui.mode === "add") {
+    pane.innerHTML = renderAddProviderHtml()
+    return
+  }
+  const provider = selectedProvider()
+  if (!provider) {
+    pane.innerHTML = `
+      <div class="el-empty-pane">
+        <h3>开始配置 AI 供应商</h3>
+        <p>点击右上角“添加供应商”，选择预置模板或创建自定义供应商。配置 API Key 与模型后即可测试连接并设为默认模型。</p>
+        <button class="btn primary" type="button" data-action="open-add-provider">＋ 添加供应商</button>
+      </div>
+    `
+    return
+  }
+  pane.innerHTML = buildProviderDetailHtml(provider)
+}
+
+function renderModels() {
+  renderDefaultModelBar()
+  renderProviderList()
+  renderProviderPane()
+}
+
+function findModel(modelRowId) {
+  const provider = selectedProvider()
+  return provider?.models.find((model) => model.id === modelRowId) || null
+}
+
+async function saveProviderPatch(provider, patch, successMessage = "已保存") {
+  const result = await api.providersUpdate(provider.id, patch)
+  if (result?.ok) {
+    state.modelUi.paneStatus = successMessage
+    state.modelUi.paneStatusKind = "ok"
+    await refreshModels()
+    return true
+  }
+  const message = result?.message || "保存失败"
+  state.modelUi.paneStatus = message
+  state.modelUi.paneStatusKind = "error"
+  toast(message)
+  renderModels()
+  return false
+}
+
+async function handleModelPaneClick(event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return
+  const pane = $("#provider-pane")
+  if (!pane) return
+  if (state.modelUi.keyFromStore && !target.closest(".el-key-row")) {
+    maskProviderKeyInput()
+  }
+
+  const addPreset = target.closest("[data-preset]")
+  if (addPreset) {
+    const presetKey = addPreset.dataset.preset
+    const result = await api.providersCreatePreset(presetKey)
+    if (result?.ok) {
+      await refreshModels({ selectProviderId: result.providerId, mode: "detail" })
+      toast(result.created ? "已添加预置供应商，请填写 API Key 并测试连接" : "已打开该预置供应商")
+    } else {
+      toast(result?.message || "添加预置供应商失败")
+    }
+    return
+  }
+
+  const actionEl = target.closest("[data-action]")
+  if (!actionEl) return
+  const action = actionEl.dataset.action
+  const provider = selectedProvider()
+
+  if (action === "open-add-provider") {
+    state.modelUi.mode = "add"
+    state.modelUi.menuOpen = false
+    renderModels()
+    return
+  }
+  if (action === "back-to-provider") {
+    state.modelUi.mode = "detail"
+    renderModels()
+    return
+  }
+  if (action === "create-custom") {
+    const result = await api.providersCreateCustom()
+    if (result?.ok) {
+      await refreshModels({ selectProviderId: result.providerId, mode: "detail" })
+      toast("已创建自定义供应商，请填写配置")
+    } else {
+      toast(result?.message || "创建自定义供应商失败")
+    }
+    return
+  }
+  if (!provider) return
+
+  if (action === "toggle-menu") {
+    state.modelUi.menuOpen = !state.modelUi.menuOpen
+    renderProviderPane()
+    return
+  }
+  if (action === "toggle-provider") {
+    state.modelUi.menuOpen = false
+    await saveProviderPatch(provider, { enabled: !provider.enabled }, provider.enabled ? "已停用" : "已启用")
+    return
+  }
+  if (action === "copy-config") {
+    state.modelUi.menuOpen = false
+    const result = await api.providersCopyConfig(provider.id)
+    toast(result?.ok ? "已复制配置（不含 API Key）" : result?.message || "复制配置失败")
+    renderProviderPane()
+    return
+  }
+  if (action === "reset-provider") {
+    state.modelUi.menuOpen = false
+    renderProviderPane()
+    const confirmed = await confirmAction({
+      title: "重置预置模板？",
+      message: `将把「${provider.name}」的 Base URL、API 格式、鉴权方式与模型列表恢复为预置默认值；已保存的 API Key 会保留。`,
+      confirmLabel: "重置",
+    })
+    if (!confirmed) return
+    const result = await api.providersReset(provider.id)
+    if (result?.ok) {
+      state.modelUi.paneStatus = "已恢复预置模板"
+      state.modelUi.paneStatusKind = "ok"
+      await refreshModels()
+      toast("已重置为预置模板")
+    } else {
+      toast(result?.message || "重置失败")
+    }
+    return
+  }
+  if (action === "delete-provider") {
+    state.modelUi.menuOpen = false
+    renderProviderPane()
+    const confirmed = await confirmAction({
+      title: "删除自定义供应商？",
+      message: `将删除「${provider.name}」及其模型列表，并清除它保存的 API Key。此操作不可撤销。`,
+      confirmLabel: "删除",
+      danger: true,
+    })
+    if (!confirmed) return
+    const result = await api.providersDelete(provider.id)
+    if (result?.ok) {
+      resetModelUiForProvider(null, "detail")
+      await refreshModels()
+      toast("已删除自定义供应商")
+    } else {
+      toast(result?.message || "删除失败")
+    }
+    return
+  }
+  if (action === "test-connection") {
+    state.modelUi.menuOpen = false
+    if (state.modelUi.testBusy) return
+    state.modelUi.testBusy = true
+    state.modelUi.paneStatus = ""
+    state.modelUi.paneStatusKind = ""
+    renderModels()
+    const result = await api.providersTestConnection(provider.id)
+    state.modelUi.testBusy = false
+    if (result?.ok) {
+      const retryNote = Number(result.attempts) > 1 ? " · 已自动重试后成功" : ""
+      state.modelUi.paneStatus = `连接成功 · ${result.model || ""}${result.ms ? ` · ${result.ms} ms` : ""}${retryNote}`.trim()
+      state.modelUi.paneStatusKind = "ok"
+      toast(Number(result.attempts) > 1 ? "连接成功（已自动重试 1 次）" : "连接成功")
+    } else {
+      const message = result?.message || "连接失败"
+      state.modelUi.paneStatus = `连接失败：${message}`
+      state.modelUi.paneStatusKind = "error"
+      toast(`连接失败：${message}`)
+    }
+    await refreshModels()
+    return
+  }
+  if (action === "toggle-key-eye") {
+    const input = $("#provider-key-input")
+    if (!input) return
+    if (state.modelUi.keyShown) {
+      maskProviderKeyInput()
+      return
+    }
+    if (input.value.trim()) {
+      input.type = "text"
+      state.modelUi.keyShown = true
+      state.modelUi.keyFromStore = false
+      actionEl.setAttribute("aria-label", "隐藏 API Key")
+      return
+    }
+    if (!provider.hasKey) {
+      toast("请先输入 API Key")
+      return
+    }
+    const result = await api.providersRevealKey(provider.id)
+    if (result?.ok && result.key) {
+      input.value = result.key
+      input.type = "text"
+      state.modelUi.keyShown = true
+      state.modelUi.keyFromStore = true
+      actionEl.setAttribute("aria-label", "隐藏 API Key")
+    } else {
+      state.modelUi.keyStatus = result?.message || "无法读取已保存的 API Key。"
+      state.modelUi.keyStatusKind = "error"
+      const status = $("#provider-key-status")
+      if (status) setStatusText(status, state.modelUi.keyStatus, "error")
+      toast(state.modelUi.keyStatus)
+    }
+    return
+  }
+  if (action === "save-key") {
+    const input = $("#provider-key-input")
+    const status = $("#provider-key-status")
+    const value = input ? input.value.trim() : ""
+    if (!value) {
+      const message = provider.hasKey ? "API Key 已保存" : "请输入 API Key"
+      state.modelUi.keyStatus = message
+      state.modelUi.keyStatusKind = provider.hasKey ? "ok" : "error"
+      if (status) setStatusText(status, message, state.modelUi.keyStatusKind)
+      if (!provider.hasKey) toast(message)
+      return
+    }
+    if (state.modelUi.keyFromStore) {
+      const message = "API Key 已保存"
+      state.modelUi.keyStatus = message
+      state.modelUi.keyStatusKind = "ok"
+      if (status) setStatusText(status, message, "ok")
+      return
+    }
+    const result = await api.providersSaveKey(provider.id, value)
+    if (result?.ok) {
+      state.modelUi.keyStatus = "已保存（加密存储）"
+      state.modelUi.keyStatusKind = "ok"
+      state.modelUi.keyShown = false
+      state.modelUi.keyFromStore = false
+      await refreshModels()
+      toast("API Key 已保存")
+    } else {
+      const message = result?.message || "保存 API Key 失败"
+      state.modelUi.keyStatus = message
+      state.modelUi.keyStatusKind = "error"
+      if (status) setStatusText(status, message, "error")
+      toast(message)
+    }
+    return
+  }
+  if (action === "clear-key") {
+    const confirmed = await confirmAction({
+      title: "清除已保存的 API Key？",
+      message: `将删除「${provider.name}」的 API Key；需要重新填写后才能调用 AI。`,
+      confirmLabel: "清除",
+      danger: true,
+    })
+    if (!confirmed) return
+    const result = await api.providersClearKey(provider.id)
+    if (result?.ok) {
+      state.modelUi.keyStatus = "API Key 已清除"
+      state.modelUi.keyStatusKind = "ok"
+      await refreshModels()
+      toast("API Key 已清除")
+    } else {
+      toast(result?.message || "清除 API Key 失败")
+    }
+    return
+  }
+  if (action === "open-key-url") {
+    const preset = state.models.presets.find((item) => item.key === provider.presetKey)
+    if (!preset?.keyUrl) return
+    const result = await api.openExternal(preset.keyUrl)
+    if (!result?.ok) toast(result?.message || "无法打开链接")
+    return
+  }
+  if (action === "start-add-model") {
+    state.modelUi.addingModel = true
+    state.modelUi.editingModelId = null
+    state.modelUi.formError = ""
+    state.modelUi.draftNewModel = { modelId: "", tags: "" }
+    renderModels()
+    $("#new-model-id")?.focus()
+    return
+  }
+  if (action === "cancel-add-model") {
+    state.modelUi.addingModel = false
+    state.modelUi.formError = ""
+    renderModels()
+    return
+  }
+  if (action === "save-new-model") {
+    const modelId = $("#new-model-id")?.value ?? ""
+    const tags = $("#new-model-tags")?.value ?? ""
+    state.modelUi.draftNewModel = { modelId, tags }
+    if (!modelId.trim()) {
+      state.modelUi.formError = "模型 ID 不能为空。"
+      renderModels()
+      return
+    }
+    const result = await api.modelsAdd(provider.id, { modelId, tags })
+    if (result?.ok) {
+      state.modelUi.addingModel = false
+      state.modelUi.formError = ""
+      state.modelUi.draftNewModel = { modelId: "", tags: "" }
+      await refreshModels()
+      toast("模型已添加")
+    } else {
+      state.modelUi.formError = result?.message || "添加模型失败"
+      renderModels()
+    }
+    return
+  }
+  if (action === "edit-model") {
+    const model = findModel(actionEl.dataset.modelId)
+    if (!model) return
+    state.modelUi.editingModelId = model.id
+    state.modelUi.addingModel = false
+    state.modelUi.formError = ""
+    state.modelUi.editDraft = { modelId: model.modelId, tags: model.tags.join(", ") }
+    renderModels()
+    $("#edit-model-id")?.focus()
+    return
+  }
+  if (action === "cancel-edit-model") {
+    state.modelUi.editingModelId = null
+    state.modelUi.formError = ""
+    renderModels()
+    return
+  }
+  if (action === "save-edit-model") {
+    const modelRowId = actionEl.dataset.modelId
+    const modelId = $("#edit-model-id")?.value ?? ""
+    const tags = $("#edit-model-tags")?.value ?? ""
+    state.modelUi.editDraft = { modelId, tags }
+    if (!modelId.trim()) {
+      state.modelUi.formError = "模型 ID 不能为空。"
+      renderModels()
+      return
+    }
+    const result = await api.modelsUpdate(modelRowId, { modelId, tags })
+    if (result?.ok) {
+      state.modelUi.editingModelId = null
+      state.modelUi.formError = ""
+      await refreshModels()
+      toast("模型已更新")
+    } else {
+      state.modelUi.formError = result?.message || "更新模型失败"
+      renderModels()
+    }
+    return
+  }
+  if (action === "delete-model") {
+    const model = findModel(actionEl.dataset.modelId)
+    if (!model) return
+    const confirmed = await confirmAction({
+      title: "删除模型？",
+      message: `将从「${provider.name}」中删除模型 ${model.modelId}。`,
+      confirmLabel: "删除",
+      danger: true,
+    })
+    if (!confirmed) return
+    const result = await api.modelsDelete(model.id)
+    if (result?.ok) {
+      state.modelUi.editingModelId = null
+      state.modelUi.formError = ""
+      await refreshModels()
+      toast("模型已删除")
+    } else {
+      toast(result?.message || "删除模型失败")
+    }
+    return
+  }
+  if (action === "copy-model-id") {
+    const model = findModel(actionEl.dataset.modelId)
+    if (!model) return
+    const result = await api.copyText(model.modelId)
+    toast(result?.ok ? "已复制模型 ID" : result?.message || "复制失败")
+    return
+  }
+  if (action === "toggle-model") {
+    const model = findModel(actionEl.dataset.modelId)
+    if (!model) return
+    const result = await api.modelsUpdate(model.id, { enabled: !model.enabled })
+    if (result?.ok) {
+      await refreshModels()
+    } else {
+      toast(result?.message || "更新模型开关失败")
+    }
+  }
+}
+
+async function handleModelPaneChange(event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return
+  const provider = selectedProvider()
+  if (!provider) return
+  if (target.id === "provider-name-input") {
+    const value = target.value.trim()
+    if (value === provider.name) return
+    await saveProviderPatch(provider, { name: value }, "名称已保存")
+    return
+  }
+  if (target.id === "provider-base-url") {
+    const value = target.value.trim()
+    if (value === provider.baseUrl) return
+    await saveProviderPatch(provider, { baseUrl: value }, "Base URL 已保存")
+    return
+  }
+  if (target.id === "provider-format") {
+    const newFormat = target.value === "anthropic" ? "anthropic" : "openai"
+    if (newFormat === provider.apiFormat) return
+    const patch = { apiFormat: newFormat }
+    if (provider.kind === "custom" && newFormat === "anthropic" && provider.authStyle === "bearer") {
+      patch.authStyle = "x-api-key"
+    }
+    const preset = state.models.presets.find((item) => item.key === provider.presetKey)
+    const baseInput = $("#provider-base-url")
+    const currentBase = (baseInput ? baseInput.value : provider.baseUrl).trim()
+    const presetBases = preset?.formatBaseUrls
+    if (presetBases?.[newFormat]) {
+      const oldDefault = presetBases[provider.apiFormat]
+      if (!currentBase || currentBase === oldDefault || (preset && currentBase === preset.baseUrl)) {
+        patch.baseUrl = presetBases[newFormat]
+      }
+    }
+    await saveProviderPatch(provider, patch, "API 格式已保存")
+    return
+  }
+  if (target.id === "provider-auth-style") {
+    const value = target.value
+    if (value === provider.authStyle) return
+    await saveProviderPatch(provider, { authStyle: value }, "鉴权方式已保存")
+  }
+}
+
+function handleModelPaneInput(event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return
+  if (target.id === "provider-base-url") {
+    const format = $("#provider-format")?.value === "anthropic" ? "anthropic" : "openai"
+    const preview = $("#provider-endpoint-preview")
+    if (preview) preview.textContent = endpointPreview(target.value, format)
+    return
+  }
+  if (target.id === "new-model-id") {
+    state.modelUi.draftNewModel.modelId = target.value
+    return
+  }
+  if (target.id === "new-model-tags") {
+    state.modelUi.draftNewModel.tags = target.value
+    return
+  }
+  if (target.id === "edit-model-id") {
+    state.modelUi.editDraft.modelId = target.value
+    return
+  }
+  if (target.id === "edit-model-tags") {
+    state.modelUi.editDraft.tags = target.value
+  }
+}
+
+function handleModelPaneFocusOut(event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return
+  if (target.id === "provider-key-input") {
+    maskProviderKeyInput()
+    return
+  }
+  if (state.modelUi.keyFromStore) {
+    const related = event.relatedTarget
+    if (!(related instanceof Element) || !related.closest(".el-key-row")) maskProviderKeyInput()
+  }
+}
+
+function handleModelPaneFocusIn(event) {
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return
+  if (state.modelUi.keyFromStore && !target.closest(".el-key-row")) {
+    maskProviderKeyInput()
+  }
+}
+
+async function handleDictionaryAction(action) {
+  const status = $("#dict-action-status")
+  if (action === "recheck") {
+    await loadDictionary(true)
+    const report = state.dictionary
+    setStatusText(status, report?.ok ? `重新检测完成：${report.totals.entries.toLocaleString("en-US")} 个词条` : report?.error || "词典不可用。", report?.ok ? "ok" : "error")
+    if (report?.ok) toast("词典重新检测完成")
+    return
+  }
+  if (action === "open-folder") {
+    const result = await api.dictionaryOpenFolder()
+    if (!result?.ok) {
+      setStatusText(status, result?.message || "无法打开词典文件夹。", "error")
+      toast(result?.message || "无法打开词典文件夹")
+    }
+    return
+  }
+  if (action === "choose-path") {
+    const result = await api.dictionaryChoosePath()
+    if (result?.canceled) return
+    if (result?.ok) {
+      state.dictionary = result.report
+      renderDictionary(result.report)
+      setStatusText(status, "词典数据库路径已更新，并已重新加载本地词典。", "ok")
+      toast("词典路径已更新")
+      await refreshPairing()
+    } else {
+      setStatusText(status, result?.message || "更换词典数据库失败。", "error")
+      toast(result?.message || "更换词典数据库失败")
+    }
+    return
+  }
+  if (action === "reset-default-path") {
+    const confirmed = await confirmAction({
+      title: "恢复默认词典路径？",
+      message: "将恢复使用软件默认位置的词典数据库，并重新加载本地词典。",
+      confirmLabel: "恢复默认",
+    })
+    if (!confirmed) return
+    const result = await api.dictionaryResetDefaultPath()
+    if (result?.ok) {
+      state.dictionary = result.report
+      renderDictionary(result.report)
+      setStatusText(status, "已恢复默认词典路径并重新加载。", "ok")
+      toast("已恢复默认词典路径")
+      await refreshPairing()
+    } else {
+      setStatusText(status, result?.message || "恢复默认词典路径失败。", "error")
+      toast(result?.message || "恢复默认词典路径失败")
+    }
+  }
+}
+
 function showPage(page) {
   if (state.currentPage === "pairing" && page !== "pairing") hidePairingToken()
+  if (state.currentPage === "settings" && page !== "settings") maskProviderKeyInput()
   state.currentPage = page
   for (const button of $$(".el-nav-item")) {
     button.classList.toggle("is-active", button.dataset.page === page)
@@ -764,12 +1876,17 @@ function showPage(page) {
   if (page === "history") {
     refreshHistory({ silent: Boolean(state.historyLoaded && !state.historyError), reason: "page" })
   }
+  if (page === "goal") loadGoal(false)
+  if (page === "dictionary") loadDictionary(false)
   if (page === "pairing") refreshPairing()
-  if (page === "settings") refreshLegacyDetect()
+  if (page === "settings") {
+    refreshLegacyDetect()
+    refreshModels()
+  }
 }
 
 function wireEvents() {
-  for (const button of $$("[data-page]")) {
+  for (const button of $$("button[data-page]")) {
     button.addEventListener("click", () => showPage(button.dataset.page))
   }
   for (const tab of $$(".el-settings-tab")) {
@@ -779,9 +1896,114 @@ function wireEvents() {
       for (const panel of $$(".el-settings-panel")) {
         panel.classList.toggle("is-active", panel.dataset.settingsPanel === name)
       }
+      if (name === "models") refreshModels()
       if (name === "data") refreshLegacyDetect()
+      if (name !== "models") maskProviderKeyInput()
     })
   }
+
+  // Goal
+  const goalText = $("#goal-text")
+  goalText?.addEventListener("input", () => {
+    state.goalDirty = true
+    updateGoalCount()
+    const status = $("#goal-save-status")
+    if (status && state.goalLoaded) setStatusText(status, "有未保存的修改，点击“保存目标”后生效。", "")
+  })
+  $("#goal-save-btn")?.addEventListener("click", saveGoalFromUi)
+  for (const suggestion of $$("[data-goal-template]")) {
+    suggestion.addEventListener("click", () => {
+      const textarea = $("#goal-text")
+      if (!textarea) return
+      textarea.value = suggestion.dataset.goalTemplate || ""
+      state.goalDirty = true
+      updateGoalCount()
+      setStatusText($("#goal-save-status"), "已填入模板，点击“保存目标”后生效。", "")
+      textarea.focus()
+    })
+  }
+
+  // Dictionary
+  $("#dict-recheck-btn")?.addEventListener("click", () => handleDictionaryAction("recheck"))
+  $("#dict-open-folder-btn")?.addEventListener("click", () => handleDictionaryAction("open-folder"))
+  $("#dict-choose-path-btn")?.addEventListener("click", () => handleDictionaryAction("choose-path"))
+  $("#dict-reset-path-btn")?.addEventListener("click", () => handleDictionaryAction("reset-default-path"))
+  $("#dict-grid")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest("[data-dict-manage]")) {
+      $(".el-dict-manage")?.scrollIntoView({ behavior: "smooth", block: "center" })
+    }
+  })
+
+  // Model settings
+  $("#models-refresh-btn")?.addEventListener("click", async () => {
+    await refreshModels()
+    toast("模型设置已刷新")
+  })
+  $("#add-provider-btn")?.addEventListener("click", () => {
+    maskProviderKeyInput()
+    state.modelUi.mode = "add"
+    state.modelUi.menuOpen = false
+    state.modelUi.paneStatus = ""
+    state.modelUi.paneStatusKind = ""
+    renderModels()
+  })
+  $("#default-model-select")?.addEventListener("change", async (event) => {
+    const select = event.target
+    const value = select.value
+    if (!value) return
+    const separator = value.indexOf("::")
+    if (separator <= 0) return
+    const providerId = value.slice(0, separator)
+    const modelId = value.slice(separator + 2)
+    const result = await api.setDefaultModel({ providerId, modelId })
+    if (result?.ok) {
+      state.models = result.state
+      state.modelsLoaded = true
+      renderModels()
+      toast("默认模型已更新")
+    } else {
+      toast(result?.message || "设置默认模型失败")
+      await refreshModels()
+    }
+  })
+  $("#provider-list")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const row = target?.closest(".el-provider-row")
+    if (!row) return
+    const providerId = row.dataset.providerId
+    if (!providerId) return
+    if (state.modelUi.selectedProviderId === providerId && state.modelUi.mode === "detail") {
+      state.modelUi.menuOpen = false
+      renderProviderPane()
+      return
+    }
+    maskProviderKeyInput()
+    resetModelUiForProvider(providerId, "detail")
+    renderModels()
+  })
+  $("#provider-pane")?.addEventListener("click", (event) => {
+    handleModelPaneClick(event).catch((error) => toast(error instanceof Error ? error.message : "操作失败"))
+  })
+  $("#provider-pane")?.addEventListener("change", (event) => {
+    handleModelPaneChange(event).catch((error) => toast(error instanceof Error ? error.message : "保存失败"))
+  })
+  $("#provider-pane")?.addEventListener("input", handleModelPaneInput)
+  $("#provider-pane")?.addEventListener("focusout", handleModelPaneFocusOut)
+  $("#provider-pane")?.addEventListener("focusin", handleModelPaneFocusIn)
+
+  // Confirm modal
+  $("#confirm-ok")?.addEventListener("click", () => finishConfirm(true))
+  $("#confirm-cancel")?.addEventListener("click", () => finishConfirm(false))
+  $("#confirm-backdrop")?.addEventListener("click", (event) => {
+    if (event.target === $("#confirm-backdrop")) finishConfirm(false)
+  })
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.confirmResolver) {
+      event.preventDefault()
+      finishConfirm(false)
+    }
+  })
 
   const searchInput = $("#history-search")
   searchInput?.addEventListener("input", () => {
@@ -909,6 +2131,7 @@ function wireEvents() {
   })
   window.addEventListener("blur", () => {
     if (state.tokenVisible) hidePairingToken()
+    maskProviderKeyInput()
   })
 }
 
@@ -949,6 +2172,9 @@ async function boot() {
   await refreshLegacyDetect()
   await refreshHistory({ silent: false, reason: "boot" })
   await refreshPairing()
+  if (bootstrap.portConflict?.occupied) {
+    toast(`端口 ${bootstrap.portConflict.port} 被占用，桥接已自动改用端口 ${bootstrap.bridge?.port ?? ""}`)
+  }
 }
 
 boot().catch((error) => {

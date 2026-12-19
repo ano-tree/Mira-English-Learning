@@ -188,11 +188,60 @@
                   <h2>Goal</h2>
                   <p class="lede">Tell the app what you want English for. It will steer explanations, examples and the daily cards.</p>
                 </div>
+                <div class="page-head-meta"><span class="pill soft">Profile</span></div>
               </div>
-              <div class="el-panel el-placeholder">
-                <span class="el-placeholder-glyph">◎</span>
-                <h3>学习目标</h3>
-                <p>学习目标的查看与编辑将在后续版本提供。旧版中保存的目标已经随本地数据一起保留。</p>
+              <div class="goal-layout">
+                <div class="goal-card">
+                  <div class="goal-card-head">
+                    <label class="goal-label" for="goal-text">My English goal</label>
+                    <span class="pill mini">Used by AI</span>
+                  </div>
+                  <textarea
+                    id="goal-text"
+                    class="goal-input"
+                    rows="5"
+                    maxlength="1000"
+                    placeholder="例如：能流畅阅读英文技术文档，并在工作里用英语表达自己的想法。"
+                  ></textarea>
+                  <div class="goal-foot">
+                    <span class="goal-count"><span id="goal-count">0</span> / 1000</span>
+                    <button class="btn primary" id="goal-save-btn" type="button">保存目标</button>
+                  </div>
+                  <p class="el-goal-status" id="goal-save-status" role="status"></p>
+                </div>
+                <aside class="goal-aside">
+                  <div class="goal-value">
+                    <h3>What your goal changes</h3>
+                    <ul class="value-list">
+                      <li><span class="value-dot"></span><div><b>Daily 10 picks</b><small>优先挑选与你阅读方向相关的词和短语。</small></div></li>
+                      <li><span class="value-dot"></span><div><b>Explain style</b><small>讲解与例句会贴近你的真实使用场景。</small></div></li>
+                      <li><span class="value-dot"></span><div><b>Card examples</b><small>学习卡会尽量使用你遇到该词的上下文。</small></div></li>
+                    </ul>
+                  </div>
+                </aside>
+              </div>
+              <div class="goal-suggest">
+                <div class="suggest-label">不知道怎么写？从下面的模板开始（点击后可继续修改）</div>
+                <div class="suggestions">
+                  <button class="suggestion" type="button" data-goal-template="能顺畅阅读英文技术文档，不再逐句翻译。">
+                    <span class="icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 5.4c2.6-.6 5.2-.2 7.8 1.2 2.6-1.4 5.2-1.8 7.8-1.2v12.4c-2.6-.5-5.2-.1-7.8 1.3-2.6-1.4-5.2-1.8-7.8-1.3z" /><path d="M12 6.6v12.5" /></svg>
+                    </span>
+                    <span><b>Read docs fluently</b><small>顺畅阅读英文技术文档，不再逐句翻译。</small></span>
+                  </button>
+                  <button class="suggestion" type="button" data-goal-template="能在英文代码评审和团队会议里清晰表达自己的技术观点。">
+                    <span class="icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5.5h15v10.2h-8l-4.2 3v-3H4.5z" /></svg>
+                    </span>
+                    <span><b>Speak up at work</b><small>在英文代码评审和会议里清晰表达观点。</small></span>
+                  </button>
+                  <button class="suggestion" type="button" data-goal-template="能流畅阅读 AI 论文和工程博客，并写下自己的英文笔记。">
+                    <span class="icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3.8 1.7 4.7 4.7 1.7-4.7 1.7L12 16.6l-1.7-4.7-4.7-1.7 4.7-1.7z" /><path d="m18.2 15.4.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" /></svg>
+                    </span>
+                    <span><b>Follow AI writing</b><small>阅读 AI 论文和工程博客，并写英文笔记。</small></span>
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -204,11 +253,32 @@
                   <h2>Dictionary</h2>
                   <p class="lede">Dictionaries stay on this computer. Lookups are local, private and instant.</p>
                 </div>
+                <div class="page-head-meta">
+                  <span class="el-status-pill" id="dict-status-pill"><i></i><span id="dict-status-label">检测中</span></span>
+                </div>
               </div>
-              <div class="el-panel el-placeholder">
-                <span class="el-placeholder-glyph">Aa</span>
-                <h3>本地词典</h3>
-                <p>词典详情与路径管理将在后续版本完善；本地词典查询能力已经随软件启动就绪。</p>
+              <div class="dict-stats" id="dict-stats">
+                <div class="stat"><span>Entries</span><strong id="dict-total-entries">—</strong></div>
+                <div class="stat"><span>Aliases</span><strong id="dict-total-aliases">—</strong></div>
+                <div class="stat"><span>Collocations</span><strong id="dict-total-collocations">—</strong></div>
+                <div class="stat"><span>Local size</span><strong id="dict-total-size">—</strong></div>
+              </div>
+              <div class="dict-grid" id="dict-grid"></div>
+              <div class="el-panel el-dict-manage">
+                <div class="el-panel-head">
+                  <h3>词典管理</h3>
+                  <span class="pill" id="dict-path-pill">本地词典</span>
+                </div>
+                <div class="el-kv"><span>数据库路径</span><code id="dict-path">—</code></div>
+                <div class="el-kv"><span>状态</span><span id="dict-state-text">—</span></div>
+                <p class="el-note">替换词典数据库前建议先备份原文件。若从 MDX 重新导入，当前版本先提示手动替换数据库文件（自动 MDX 导入将在后续版本提供）。词典仅在本地只读查询，不会上传。</p>
+                <div class="el-actions">
+                  <button class="btn ghost" id="dict-recheck-btn" type="button">重新检测</button>
+                  <button class="btn ghost" id="dict-open-folder-btn" type="button">打开词典文件夹</button>
+                  <button class="btn ghost" id="dict-choose-path-btn" type="button">选择词典数据库…</button>
+                  <button class="btn subtle" id="dict-reset-path-btn" type="button">恢复默认路径</button>
+                </div>
+                <p class="el-import-status" id="dict-action-status" role="status"></p>
               </div>
             </section>
 
@@ -221,6 +291,10 @@
                   <p class="lede">连接浏览器扩展与本地桥接。桥接只监听 127.0.0.1，不会把数据上传到云端。</p>
                 </div>
                 <span class="el-status-pill" id="pair-status-pill"><i></i><span id="pair-status-label">检测中</span></span>
+              </div>
+              <div class="el-port-warning" id="port-warning" hidden>
+                <b>端口被占用</b>
+                <span id="port-warning-text"></span>
               </div>
               <div class="el-pair-grid">
                 <article class="el-panel el-pair-main">
@@ -290,9 +364,21 @@
                 </nav>
                 <div class="el-settings-content">
                   <section class="el-settings-panel is-active" data-settings-panel="models">
-                    <div class="el-panel">
-                      <h3>模型设置</h3>
-                      <p>模型供应商与默认模型设置将在后续版本提供，计划支持 OpenCode Go 以及多家兼容供应商。</p>
+                    <div class="el-models-toolbar">
+                      <div class="el-default-model">
+                        <label for="default-model-select">默认模型</label>
+                        <select id="default-model-select" aria-label="默认模型"></select>
+                        <span class="el-default-hint" id="default-model-hint">供 Explain / Ask / Learning / AI 翻译兜底使用</span>
+                      </div>
+                      <div class="el-models-actions">
+                        <button class="btn ghost" id="models-refresh-btn" type="button">刷新</button>
+                        <button class="btn primary" id="add-provider-btn" type="button">＋ 添加供应商</button>
+                      </div>
+                    </div>
+                    <div class="el-default-warning" id="default-model-warning" hidden></div>
+                    <div class="el-models-card" id="models-card">
+                      <aside class="el-provider-list" id="provider-list" aria-label="供应商列表"></aside>
+                      <section class="el-provider-pane" id="provider-pane" aria-live="polite"></section>
                     </div>
                   </section>
                   <section class="el-settings-panel" data-settings-panel="data">
@@ -330,6 +416,16 @@
       </main>
     </div>
     <div class="el-toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="el-modal-backdrop" id="confirm-backdrop" hidden>
+      <div class="el-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h3 id="confirm-title">确认操作</h3>
+        <p id="confirm-message"></p>
+        <div class="el-modal-actions">
+          <button class="btn ghost" id="confirm-cancel" type="button">取消</button>
+          <button class="btn primary" id="confirm-ok" type="button">确认</button>
+        </div>
+      </div>
+    </div>
     <script type="module" src="app.js"></script>
   </body>
 </html>

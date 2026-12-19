@@ -2,16 +2,17 @@
 
 Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
 
-**当前版本：v0.15.0** · [MIT License](LICENSE)
+**当前版本：v0.15.1** · [MIT License](LICENSE)
 
 > 旧版 OpenCode 插件 `v0.11.1` 已冻结并保留在 `packages/plugin`（与 tag `v0.11.1`），新的独立桌面软件在 `apps/desktop`。
 
-## 当前进度（v0.15.0）
+## 当前进度（v0.15.1）
 
 - **M0**：Electron 运行时、本地词典 SQLite、扩展协议兼容、OpenCode Go 真实 API 与两种接口格式验证。
 - **M1**：独立软件骨架、本地 SQLite 数据与串行写入、日志脱敏、本地桥接与 Pairing 基础状态、旧版历史/Goal/Token 导入与核对。
 - **M2**：History 完整页面：搜索、All / Words / Phrases / Sentences 筛选与计数、右侧详情卡、Note / 语境 / 来源、Copy result、加载/空/错误状态、窗口聚焦与桥接写入实时刷新。
-- 后续里程碑（Goal、Dictionary、模型设置/AI 适配器、扩展端到端、Learning 每日卡、打包发布）正在进行。
+- **M3**：Goal 学习目标（模板/字数/保存/重启保留）；Dictionary 真实词典统计、三张词典卡与本地词典路径管理；模型设置（6 家预置模板 + 自定义供应商、API Key 系统加密存储与按需回显、模型列表、默认模型、测试连接、错误分类、端口占用提示）；OpenAI Chat Completions 与 Anthropic Messages 适配器与网络失败自动重试一次。
+- 后续里程碑（扩展端到端 Translation / Explain / Ask、Pairing 完善、Learning 每日卡、打包发布）正在进行。
 
 ## 目录结构
 

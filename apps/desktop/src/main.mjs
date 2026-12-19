@@ -1,18 +1,25 @@
 import electron from "electron"
 import fs from "node:fs"
 import path from "node:path"
+import { randomUUID } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-const { app, BrowserWindow, Menu, clipboard, ipcMain, shell } = electron
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, shell } = electron
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const loadCore = (name) => import(pathToFileURL(path.join(HERE, "core", name)).href)
+const DEFAULT_BRIDGE_PORT = 37821
 
 let paths
 let logger
 let database
+let secretStore
+let core
 let bridgeHandle
 let bridgeError = null
 let bridgeTokenCache = ""
+let bridgePortConflict = null
+let activeDictionaryPath = ""
+let providerSessionId = randomUUID()
 let mainWindow = null
 let legacyImportInFlight = false
 let historyNotifyTimer = null
@@ -57,6 +64,57 @@ async function probeBridgeHealth(url) {
   }
 }
 
+function opError(error, fallbackMessage = "操作失败，请稍后重试。") {
+  if (error && typeof error === "object") {
+    const record = error
+    if (typeof record.code === "string" && typeof record.message === "string" && record.name !== "Error") {
+      return { ok: false, code: record.code, message: record.message }
+    }
+    if (typeof record.code === "string" && typeof record.message === "string") {
+      return { ok: false, code: record.code, message: record.message }
+    }
+  }
+  return { ok: false, code: "UNEXPECTED", message: error instanceof Error ? error.message : fallbackMessage }
+}
+
+async function dictionaryReport() {
+  const defaultPath = core.paths.resolveDictionaryPath()
+  const report = core.dictionaryInfo.inspectDictionary(activeDictionaryPath)
+  return {
+    ...report,
+    defaultPath,
+    isCustom: path.resolve(activeDictionaryPath) !== path.resolve(defaultPath),
+    dictionaryAvailable: Boolean(bridgeHandle?.dictionaryAvailable),
+    bridgePort: bridgeHandle?.port ?? null,
+  }
+}
+
+async function restartBridgeForDictionary(nextPath, reason) {
+  try {
+    if (bridgeHandle) await bridgeHandle.close()
+  } catch {
+    // old handle may already be closed
+  }
+  bridgeHandle = null
+  bridgeError = null
+  activeDictionaryPath = nextPath
+  try {
+    bridgeHandle = await core.bridgeRuntime.startAppBridge({
+      database,
+      dictionaryPath: activeDictionaryPath,
+      logger,
+      onChange: (changeReason) => notifyHistoryChanged(changeReason),
+    })
+    bridgeTokenCache = bridgeHandle.token
+    bridgeError = null
+    logger.info("bridge restarted", { reason, dictionaryAvailable: bridgeHandle.dictionaryAvailable, port: bridgeHandle.port })
+  } catch (error) {
+    bridgeError = error instanceof Error ? error.message : String(error)
+    logger.error("bridge restart failed", { reason, error: bridgeError })
+  }
+  return { running: Boolean(bridgeHandle), port: bridgeHandle?.port ?? null, dictionaryAvailable: bridgeHandle?.dictionaryAvailable ?? false, error: bridgeError }
+}
+
 async function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -88,7 +146,7 @@ async function createMainWindow() {
   await mainWindow.loadFile(path.join(HERE, "renderer", "index.html"))
 }
 
-function registerIpc(core) {
+function registerIpc() {
   const {
     APP_VERSION,
     backupLocalDatabase,
@@ -97,7 +155,11 @@ function registerIpc(core) {
     queryHistory,
     importLegacyIntoLocal,
     resolveLegacyOpenCodeDbPath,
+    getSetting,
+    setSetting,
   } = core
+  const { getGoal, saveGoal } = core.goal
+  const providers = core.providers
 
   ipcMain.handle("app:bootstrap", async () => ({
     version: APP_VERSION,
@@ -105,6 +167,9 @@ function registerIpc(core) {
     node: process.versions.node,
     dataDir: paths.dataDir,
     dbPath: paths.dbPath,
+    dictionaryPath: activeDictionaryPath,
+    portConflict: bridgePortConflict,
+    secretStorageAvailable: secretStore.isAvailable(),
     bridge: {
       running: Boolean(bridgeHandle),
       port: bridgeHandle?.port ?? null,
@@ -117,6 +182,18 @@ function registerIpc(core) {
   ipcMain.handle("app:open-data-folder", async () => {
     const error = await shell.openPath(paths.dataDir)
     return error ? { ok: false, message: error } : { ok: true }
+  })
+
+  ipcMain.handle("app:open-external", async (_event, rawUrl) => {
+    if (typeof rawUrl !== "string") return { ok: false, message: "链接无效。" }
+    try {
+      const url = new URL(rawUrl)
+      if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, message: "只允许打开 http/https 链接。" }
+      await shell.openExternal(url.toString())
+      return { ok: true }
+    } catch {
+      return { ok: false, message: "链接无效。" }
+    }
   })
 
   ipcMain.handle("app:copy-text", async (_event, text) => {
@@ -169,6 +246,7 @@ function registerIpc(core) {
         tokenAvailable: false,
         dictionaryAvailable: false,
         error: bridgeError,
+        portConflict: bridgePortConflict,
       }
     }
     const healthy = await probeBridgeHealth(bridgeHandle.url)
@@ -180,12 +258,11 @@ function registerIpc(core) {
       tokenAvailable: Boolean(bridgeHandle.token),
       dictionaryAvailable: bridgeHandle.dictionaryAvailable,
       error: null,
+      portConflict: bridgePortConflict,
     }
   })
 
-  ipcMain.handle("pairing:reveal-token", async () => {
-    return bridgeHandle?.token ?? ""
-  })
+  ipcMain.handle("pairing:reveal-token", async () => bridgeHandle?.token ?? "")
 
   ipcMain.handle("pairing:copy-token", async () => {
     if (!bridgeHandle?.token) return { ok: false, message: "桥接尚未启动。" }
@@ -203,19 +280,346 @@ function registerIpc(core) {
       return { ok: false, message: "备份失败，请查看日志。" }
     }
   })
+
+  // ---------------- Goal ----------------
+
+  ipcMain.handle("goal:get", async () => database.read((db) => getGoal(db)))
+
+  ipcMain.handle("goal:save", async (_event, goal) => {
+    try {
+      const profile = await database.write((db) => saveGoal(db, goal))
+      logger.info("goal saved", { length: profile.goal.length })
+      return { ok: true, ...profile }
+    } catch (error) {
+      return opError(error, "保存学习目标失败。")
+    }
+  })
+
+  // ---------------- Dictionary ----------------
+
+  ipcMain.handle("dictionary:get", async () => dictionaryReport())
+
+  ipcMain.handle("dictionary:recheck", async () => dictionaryReport())
+
+  ipcMain.handle("dictionary:open-folder", async () => {
+    const dir = activeDictionaryPath ? path.dirname(activeDictionaryPath) : paths.dataDir
+    const error = await shell.openPath(dir)
+    return error ? { ok: false, message: error } : { ok: true }
+  })
+
+  ipcMain.handle("dictionary:choose-path", async () => {
+    if (!mainWindow) return { ok: false, canceled: true, message: "窗口不可用。" }
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: "选择词典 SQLite 数据库",
+      properties: ["openFile"],
+      filters: [{ name: "SQLite 数据库", extensions: ["sqlite", "db"] }],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true }
+    const candidate = path.resolve(picked.filePaths[0])
+    const report = core.dictionaryInfo.inspectDictionary(candidate)
+    if (!report.ok) {
+      return {
+        ok: false,
+        code: "INVALID_DICTIONARY",
+        message: `所选文件不是有效的词典数据库：${report.error || "无法读取"}`,
+      }
+    }
+    await database.write((db) => setSetting(db, "dictionaryPath", candidate))
+    const bridge = await restartBridgeForDictionary(candidate, "dictionary-path")
+    logger.info("dictionary path changed", { isCustom: true, dictionaryAvailable: bridge.dictionaryAvailable })
+    return { ok: true, report: await dictionaryReport(), bridge }
+  })
+
+  ipcMain.handle("dictionary:reset-default-path", async () => {
+    const defaultPath = core.paths.resolveDictionaryPath()
+    await database.write((db) => core.repository.deleteSetting(db, "dictionaryPath"))
+    const bridge = await restartBridgeForDictionary(defaultPath, "dictionary-default")
+    logger.info("dictionary path reset", { dictionaryAvailable: bridge.dictionaryAvailable })
+    return { ok: true, report: await dictionaryReport(), bridge }
+  })
+
+  // ---------------- Model settings ----------------
+
+  ipcMain.handle("models:state", async () => database.read((db) => providers.getModelSettingsState(db)))
+
+  ipcMain.handle("providers:create-preset", async (_event, presetKey) => {
+    if (typeof presetKey !== "string") return { ok: false, code: "INVALID_PRESET", message: "未知的预置供应商。" }
+    try {
+      const result = await database.write((db) => providers.createPresetProvider(db, presetKey))
+      logger.info("provider preset opened", { presetKey, created: result.created })
+      return { ok: true, providerId: result.provider.id, created: result.created }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:create-custom", async () => {
+    try {
+      const provider = await database.write((db) => providers.createCustomProvider(db))
+      logger.info("custom provider created", { providerId: provider.id })
+      return { ok: true, providerId: provider.id }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:update", async (_event, id, patch) => {
+    if (typeof id !== "string" || !patch || typeof patch !== "object") {
+      return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    }
+    const allowed = {}
+    for (const key of ["name", "baseUrl", "apiFormat", "authStyle", "enabled"]) {
+      if (key in patch) allowed[key] = patch[key]
+    }
+    try {
+      const provider = await database.write((db) => providers.updateProvider(db, id, allowed))
+      return { ok: true, provider }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:delete", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const existing = await database.read((db) => providers.getProviderRow(db, id))
+      if (!existing) return { ok: false, code: "NOT_FOUND", message: "供应商不存在。" }
+      if (existing.kind !== "custom") {
+        return { ok: false, code: "PRESET_NOT_DELETABLE", message: "预置供应商不能删除，只能停用或重置。" }
+      }
+      try {
+        await secretStore.delete(id)
+      } catch (error) {
+        logger.warn("provider key delete warning", { providerId: id, error: error instanceof Error ? error.message : String(error) })
+      }
+      await database.write((db) => providers.deleteProvider(db, id))
+      logger.info("custom provider deleted", { providerId: id })
+      return { ok: true }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:reset", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const provider = await database.write((db) => providers.resetPresetProvider(db, id))
+      logger.info("preset provider reset", { providerId: id, presetKey: provider.presetKey })
+      return { ok: true, provider }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:save-key", async (_event, id, key) => {
+    if (typeof id !== "string" || typeof key !== "string") {
+      return { ok: false, code: "INVALID_INPUT", message: "API Key 无效。" }
+    }
+    try {
+      const existing = await database.read((db) => providers.getProviderRow(db, id))
+      if (!existing) return { ok: false, code: "NOT_FOUND", message: "供应商不存在。" }
+      await secretStore.set(id, key)
+      await database.write((db) => providers.setProviderHasKey(db, id, true))
+      logger.info("provider key saved", { providerId: id })
+      return { ok: true, hasKey: true }
+    } catch (error) {
+      return opError(error, "保存 API Key 失败。")
+    }
+  })
+
+  ipcMain.handle("providers:clear-key", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const existing = await database.read((db) => providers.getProviderRow(db, id))
+      if (!existing) return { ok: false, code: "NOT_FOUND", message: "供应商不存在。" }
+      await secretStore.delete(id)
+      await database.write((db) => providers.setProviderHasKey(db, id, false))
+      logger.info("provider key cleared", { providerId: id })
+      return { ok: true, hasKey: false }
+    } catch (error) {
+      return opError(error, "清除 API Key 失败。")
+    }
+  })
+
+  ipcMain.handle("providers:reveal-key", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const key = await secretStore.get(id)
+      return { ok: true, key: key ?? "" }
+    } catch (error) {
+      return opError(error, "读取 API Key 失败。")
+    }
+  })
+
+  ipcMain.handle("providers:copy-config", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const provider = await database.read((db) => providers.getProviderRow(db, id))
+      if (!provider) return { ok: false, code: "NOT_FOUND", message: "供应商不存在。" }
+      clipboard.writeText(JSON.stringify(providers.providerConfigForCopy(provider), null, 2))
+      return { ok: true }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("providers:test-connection", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const provider = await database.read((db) => providers.getProviderRow(db, id))
+      if (!provider) return { ok: false, code: "NOT_FOUND", message: "供应商不存在。" }
+      const apiKey = await secretStore.get(id)
+      const testedAt = new Date().toISOString()
+      if (!apiKey) {
+        const message = core.aiAdapter.errorMessageForCode("MISSING_KEY")
+        await database.write((db) =>
+          providers.setProviderTestResult(db, id, { status: "error", at: testedAt, error: `MISSING_KEY: ${message}` }),
+        )
+        return { ok: false, code: "MISSING_KEY", message, testedAt }
+      }
+      const model = provider.models.find((entry) => entry.enabled)?.modelId
+      const extraHeaders =
+        provider.presetKey === "opencode-go" ? { "x-opencode-session": `el-${providerSessionId}` } : undefined
+      const result = await core.aiAdapter.testProviderConnection({
+        baseUrl: provider.baseUrl,
+        apiFormat: provider.apiFormat,
+        authStyle: provider.authStyle,
+        apiKey,
+        model,
+        extraHeaders,
+        timeoutMs: 60_000,
+      })
+      const errorText = result.ok
+        ? null
+        : `${result.error?.code || "ERROR"}: ${(result.error?.message || "连接失败").split(apiKey).join("[REDACTED]")}`
+      await database.write((db) =>
+        providers.setProviderTestResult(db, id, {
+          status: result.ok ? "success" : "error",
+          at: testedAt,
+          error: errorText,
+        }),
+      )
+      logger.info("provider test connection", {
+        providerId: id,
+        ok: result.ok,
+        code: result.error?.code,
+        status: result.error?.status,
+        ms: result.ms,
+        attempts: result.attempts,
+      })
+      return {
+        ok: result.ok,
+        ms: result.ms,
+        endpoint: result.endpoint,
+        model: result.model,
+        sample: result.sample,
+        modelCount: result.modelCount,
+        attempts: result.attempts,
+        code: result.error?.code,
+        message: result.error?.message,
+        testedAt,
+      }
+    } catch (error) {
+      return opError(error, "测试连接失败。")
+    }
+  })
+
+  ipcMain.handle("models:add", async (_event, providerId, input) => {
+    if (typeof providerId !== "string" || !input || typeof input !== "object") {
+      return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    }
+    try {
+      const model = await database.write((db) =>
+        providers.addProviderModel(db, providerId, {
+          modelId: String(input.modelId ?? ""),
+          tags: input.tags,
+          enabled: input.enabled,
+          displayName: input.displayName,
+        }),
+      )
+      return { ok: true, model }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("models:update", async (_event, id, patch) => {
+    if (typeof id !== "string" || !patch || typeof patch !== "object") {
+      return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    }
+    try {
+      const model = await database.write((db) =>
+        providers.updateProviderModel(db, id, {
+          modelId: patch.modelId !== undefined ? String(patch.modelId) : undefined,
+          tags: patch.tags,
+          enabled: patch.enabled,
+          displayName: patch.displayName,
+        }),
+      )
+      return { ok: true, model }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("models:delete", async (_event, id) => {
+    if (typeof id !== "string") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      await database.write((db) => providers.deleteProviderModel(db, id))
+      return { ok: true }
+    } catch (error) {
+      return opError(error)
+    }
+  })
+
+  ipcMain.handle("settings:default-model", async (_event, selection) => {
+    try {
+      const state = await database.write((db) => {
+        if (!selection || !selection.providerId || !selection.modelId) return providers.clearDefaultModel(db)
+        return providers.setDefaultModel(db, String(selection.providerId), String(selection.modelId))
+      })
+      logger.info("default model updated", {
+        valid: state.defaultModelValid,
+        providerId: state.defaultModel?.providerId ?? null,
+      })
+      return { ok: true, state }
+    } catch (error) {
+      return opError(error, "设置默认模型失败。")
+    }
+  })
 }
 
 async function boot() {
-  const [pathsModule, dbModule, loggerModule, repositoryModule, legacyModule, bridgeModule, backupModule] =
-    await Promise.all([
-      loadCore("paths.ts"),
-      loadCore("db.ts"),
-      loadCore("logger.ts"),
-      loadCore("repository.ts"),
-      loadCore("legacy-import.ts"),
-      loadCore("bridge-runtime.ts"),
-      loadCore("backup.ts"),
-    ])
+  const modules = await Promise.all([
+    loadCore("paths.ts"),
+    loadCore("db.ts"),
+    loadCore("logger.ts"),
+    loadCore("repository.ts"),
+    loadCore("legacy-import.ts"),
+    loadCore("bridge-runtime.ts"),
+    loadCore("backup.ts"),
+    loadCore("goal.ts"),
+    loadCore("dictionary-info.ts"),
+    loadCore("providers.ts"),
+    loadCore("ai-adapter.ts"),
+    loadCore("secrets.ts"),
+    loadCore("port-check.ts"),
+  ])
+  const [
+    pathsModule,
+    dbModule,
+    loggerModule,
+    repositoryModule,
+    legacyModule,
+    bridgeModule,
+    backupModule,
+    goalModule,
+    dictionaryInfoModule,
+    providersModule,
+    aiAdapterModule,
+    secretsModule,
+    portCheckModule,
+  ] = modules
 
   paths = pathsModule.ensureAppPaths()
   logger = loggerModule.createLogger(paths.logsDir, {
@@ -224,31 +628,69 @@ async function boot() {
   logger.info("app starting", { version: pathsModule.APP_VERSION, electron: process.versions.electron, node: process.versions.node })
 
   database = new dbModule.LocalDatabase(paths.dbPath)
+  secretStore = new secretsModule.EncryptedSecretStore(path.join(paths.dataDir, "secrets", "ai-keys.json"), {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+    decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted, "base64")),
+  })
+  if (!secretStore.isAvailable()) logger.warn("OS secure storage is not available; API keys cannot be saved")
+
+  const storedDictionaryPath = await database.read((db) => repositoryModule.getSetting(db, "dictionaryPath"))
+  activeDictionaryPath =
+    typeof storedDictionaryPath === "string" && storedDictionaryPath.trim()
+      ? storedDictionaryPath.trim()
+      : pathsModule.resolveDictionaryPath()
+
+  const storedPort = await database.read((db) => repositoryModule.getSetting(db, "bridgePort"))
+  const preferredPort =
+    typeof storedPort === "number" && Number.isFinite(storedPort) ? Math.trunc(storedPort) : DEFAULT_BRIDGE_PORT
+  try {
+    const probe = await portCheckModule.probePort(preferredPort)
+    if (probe.occupied) {
+      bridgePortConflict = probe
+      logger.warn("bridge preferred port occupied", { port: probe.port, legacyBridge: probe.legacyBridge })
+    }
+  } catch (error) {
+    logger.warn("bridge port probe failed", { error: error instanceof Error ? error.message : String(error) })
+  }
 
   try {
     bridgeHandle = await bridgeModule.startAppBridge({
       database,
-      dictionaryPath: pathsModule.resolveDictionaryPath(),
+      dictionaryPath: activeDictionaryPath,
       logger,
       onChange: (reason) => notifyHistoryChanged(reason),
     })
     bridgeTokenCache = bridgeHandle.token
     bridgeError = null
+    if (bridgeHandle.port !== preferredPort && !bridgePortConflict) {
+      bridgePortConflict = { port: preferredPort, occupied: true, legacyBridge: false }
+    }
   } catch (error) {
     bridgeError = error instanceof Error ? error.message : String(error)
     logger.error("bridge failed to start", { error: bridgeError })
   }
 
-  registerIpc({
+  core = {
     APP_VERSION: pathsModule.APP_VERSION,
+    paths: pathsModule,
+    repository: repositoryModule,
+    getSetting: repositoryModule.getSetting,
+    setSetting: repositoryModule.setSetting,
     backupLocalDatabase: backupModule.backupLocalDatabase,
     detectLegacy: legacyModule.detectLegacy,
     getEventById: repositoryModule.getEventById,
     queryHistory: repositoryModule.queryHistory,
     importLegacyIntoLocal: legacyModule.importLegacyIntoLocal,
     resolveLegacyOpenCodeDbPath: pathsModule.resolveLegacyOpenCodeDbPath,
-  })
+    goal: goalModule,
+    dictionaryInfo: dictionaryInfoModule,
+    providers: providersModule,
+    aiAdapter: aiAdapterModule,
+    bridgeRuntime: bridgeModule,
+  }
 
+  registerIpc()
   Menu.setApplicationMenu(null)
   await createMainWindow()
 }
