@@ -1,6 +1,6 @@
 # English Learning
 
-Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
+Windows 独立桌面软件：用 Quiet Folio（静页本）** 纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
 
 **当前版本：v0.20.1** · [MIT License](LICENSE)
 
