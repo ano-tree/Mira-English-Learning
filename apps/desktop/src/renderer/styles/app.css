@@ -2115,3 +2115,185 @@ body.tpl-b2 .el-dict-add-modal .el-modal-actions {
     flex-direction: column;
   }
 }
+
+/* ---------- A1: History selection / context menu ---------- */
+body.tpl-b2 .el-history-select-toggle {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
+}
+body.tpl-b2 .el-history-select-toggle[aria-pressed="true"] {
+  color: var(--primary-strong);
+  background: var(--primary-softer);
+}
+body.tpl-b2 .el-history-selectbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: -2px 0 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--primary);
+  border-radius: 6px;
+  background: var(--surface);
+}
+body.tpl-b2 .el-history-selectbar[hidden] {
+  display: none;
+}
+body.tpl-b2 .el-select-count {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--primary-strong);
+  white-space: nowrap;
+}
+body.tpl-b2 .el-select-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+body.tpl-b2 .el-select-actions .btn {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+body.tpl-b2 .el-select-actions .btn.is-danger {
+  color: var(--danger);
+}
+body.tpl-b2 .el-select-actions .btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: transparent;
+}
+body.tpl-b2 .el-select-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+body.tpl-b2 .el-select-status {
+  flex: 1 1 100%;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+body.tpl-b2 .el-select-status:empty {
+  display: none;
+}
+body.tpl-b2 .history-list .history-row {
+  position: relative;
+}
+body.tpl-b2 .history-list .history-row.is-check-mode {
+  padding-left: 38px;
+}
+body.tpl-b2 .row-check {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: #fffdf8;
+}
+body.tpl-b2 .row-check svg {
+  width: 11px;
+  height: 11px;
+  opacity: 0;
+}
+body.tpl-b2 .row-check.is-checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+body.tpl-b2 .row-check.is-checked svg {
+  opacity: 1;
+}
+body.tpl-b2 .history-list .history-row.is-checked {
+  background: var(--primary-softer);
+}
+
+/* ---------- A1/A2: context menu ---------- */
+body.tpl-b2 .el-context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 148px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 16px 36px -18px rgba(37, 34, 52, 0.42), 0 2px 6px rgba(37, 34, 52, 0.08);
+}
+body.tpl-b2 .el-context-menu[hidden] {
+  display: none;
+}
+body.tpl-b2 .el-context-menu button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 560;
+  text-align: left;
+  cursor: pointer;
+}
+body.tpl-b2 .el-context-menu button:hover:not(:disabled) {
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+}
+body.tpl-b2 .el-context-menu button.is-danger {
+  color: var(--danger);
+}
+body.tpl-b2 .el-context-menu button.is-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+body.tpl-b2 .el-context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------- A2: Dictionary card selection / primary tag ---------- */
+body.tpl-b2 .dict-card[data-dict-id] {
+  cursor: pointer;
+  position: relative;
+}
+body.tpl-b2 .dict-card[data-dict-id].is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(67, 56, 202, 0.16);
+  background: var(--surface);
+}
+body.tpl-b2 .dict-card[data-dict-id].is-selected.is-primary {
+  border-left: 3px solid var(--primary);
+}
+body.tpl-b2 .dict-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+body.tpl-b2 .dict-primary-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--primary-softer);
+  color: var(--primary-strong);
+  font-family: var(--sans);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}

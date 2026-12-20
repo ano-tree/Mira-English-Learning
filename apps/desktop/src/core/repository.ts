@@ -115,6 +115,46 @@ export function replaceEvents(db: DatabaseSync, events: HistoryEvent[]): void {
   }
 }
 
+export interface DeleteHistoryResult {
+  deletedKeys: string[]
+  deletedEntries: number
+  deletedEvents: number
+}
+
+/**
+ * Deletes every stored event belonging to the selected History entries (normalized keys),
+ * including all actions/occurrences of those entries. Other entries, learning cards, profile,
+ * settings and dictionary files are untouched.
+ */
+export function deleteHistoryEntries(db: DatabaseSync, rawKeys: unknown): DeleteHistoryResult {
+  const keys = [
+    ...new Set(
+      (Array.isArray(rawKeys) ? rawKeys : [])
+        .filter((key): key is string => typeof key === "string" && key.trim().length > 0)
+        .map((key) => key.trim())
+        .slice(0, 500),
+    ),
+  ]
+  if (keys.length === 0) return { deletedKeys: [], deletedEntries: 0, deletedEvents: 0 }
+  const placeholders = keys.map(() => "?").join(", ")
+  const snapshot = getHistorySnapshot(db)
+  const existing = snapshot.items.filter((item) => keys.includes(item.key))
+  const deletedKeys = existing.map((item) => item.key)
+  if (deletedKeys.length === 0) return { deletedKeys: [], deletedEntries: 0, deletedEvents: 0 }
+  const deleteKeys = existing.map((item) => item.key)
+  const deletePlaceholders = deleteKeys.map(() => "?").join(", ")
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS count FROM events WHERE normalized IN (${deletePlaceholders})`)
+    .get(...deleteKeys) as { count: number | bigint }
+  db.prepare(`DELETE FROM events WHERE normalized IN (${deletePlaceholders})`).run(...deleteKeys)
+  void placeholders
+  return {
+    deletedKeys: deleteKeys,
+    deletedEntries: deleteKeys.length,
+    deletedEvents: Number(countRow?.count ?? 0),
+  }
+}
+
 export function getEventById(db: DatabaseSync, id: string): HistoryEvent | undefined {
   const row = db
     .prepare(

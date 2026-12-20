@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "English Vocab · English Learning",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Select English text to copy, translate, explain, or ask AI. Lookups are saved to your local English Learning history.",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],

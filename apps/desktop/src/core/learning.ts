@@ -767,6 +767,156 @@ export async function generateDailyCards(
   return { state: await getLearningState(database, now), added, alreadyGenerated: false }
 }
 
+// ---------- manual cards from History (A1) ----------
+
+export interface ManualCardResult {
+  created: Array<{ id: string; word: string }>
+  existing: Array<{ id: string; word: string }>
+  missing: string[]
+  skipped: string[]
+}
+
+/**
+ * Creates learning cards from selected History word entries without calling AI. Cards use real
+ * local dictionary snapshots (IPA / senses / examples / source label), are tagged origin=manual,
+ * and never overwrite or duplicate an existing card (AI or manual) for the same normalized word.
+ */
+export async function createManualCards(
+  database: LocalDatabase,
+  dictionary: DictionaryLookup,
+  rawKeys: unknown,
+  now: () => Date = () => new Date(),
+): Promise<ManualCardResult> {
+  const keys = [
+    ...new Set(
+      (Array.isArray(rawKeys) ? rawKeys : [])
+        .filter((key): key is string => typeof key === "string" && key.trim().length > 0)
+        .map((key) => key.trim())
+        .slice(0, 100),
+    ),
+  ]
+  const result: ManualCardResult = { created: [], existing: [], missing: [], skipped: [] }
+  if (keys.length === 0) return result
+  const current = now()
+  const day = localDay(current)
+  const nowIso = current.toISOString()
+  const { snapshot, rows } = await database.read((db) => ({
+    snapshot: getHistorySnapshot(db),
+    rows: db.prepare("SELECT id, word, normalized FROM learning_cards").all() as Array<{
+      id: string
+      word: string
+      normalized: string
+    }>,
+  }))
+  const itemByKey = new Map(snapshot.items.map((item) => [item.key, item]))
+  const existingByNormalized = new Map(
+    rows.map((row) => [String(row.normalized), { id: String(row.id), word: String(row.word) }]),
+  )
+  interface PlannedManualCard {
+    id: string
+    word: string
+    normalized: string
+    ipaUk: string
+    ipaUs: string
+    source: string
+    sourceLabel: string
+    senses: Sense[]
+    examples: Example[]
+    canSpell: boolean
+  }
+  const planned: PlannedManualCard[] = []
+  for (const key of keys) {
+    const item = itemByKey.get(key)
+    if (!item) {
+      result.skipped.push(key)
+      continue
+    }
+    if (item.type !== "word") {
+      result.skipped.push(item.text)
+      continue
+    }
+    const exactExisting = existingByNormalized.get(item.key)
+    if (exactExisting) {
+      result.existing.push(exactExisting)
+      continue
+    }
+    let hit: DictionaryHit | undefined
+    try {
+      hit = dictionary.lookup(item.text, "word")
+    } catch {
+      hit = undefined
+    }
+    const word = String(hit?.headword || item.text || "").trim()
+    const normalized = normalizeLookupKey(word)
+    if (!hit || !word || !Array.isArray(hit.senses) || hit.senses.length === 0) {
+      result.missing.push(item.text)
+      continue
+    }
+    const canonicalExisting = existingByNormalized.get(normalized)
+    if (canonicalExisting) {
+      result.existing.push(canonicalExisting)
+      continue
+    }
+    const card: PlannedManualCard = {
+      id: `card-${randomUUID()}`,
+      word,
+      normalized,
+      ipaUk: hit.phonetic?.uk || "",
+      ipaUs: hit.phonetic?.us || "",
+      source: String(hit.source || ""),
+      sourceLabel: learningSourceLabel(hit),
+      senses: hit.senses || [],
+      examples: (hit.examples || []).slice(0, 4),
+      canSpell: /^[a-zA-Z]+$/.test(word),
+    }
+    planned.push(card)
+    existingByNormalized.set(normalized, { id: card.id, word: card.word })
+    existingByNormalized.set(item.key, { id: card.id, word: card.word })
+  }
+  if (planned.length > 0) {
+    await database.write((db) => {
+      const insertCard = db.prepare(
+        `INSERT OR IGNORE INTO learning_cards
+          (id, day, word, normalized, type, ipa_uk, ipa_us, source, source_label, senses_json, examples_json, origin, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'word', ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`,
+      )
+      const insertSkill = db.prepare(
+        `INSERT INTO learning_skills
+          (card_id, skill, state, stability, difficulty, reps, lapses, due_at, last_review_at, last_rating, wrong_weight, updated_at)
+         VALUES (?, ?, 'new', 0, 0, 0, 0, ?, NULL, NULL, 0, ?)`,
+      )
+      for (const card of planned) {
+        const inserted = insertCard.run(
+          card.id,
+          day,
+          card.word,
+          card.normalized,
+          card.ipaUk || null,
+          card.ipaUs || null,
+          card.source || null,
+          card.sourceLabel || null,
+          JSON.stringify(card.senses),
+          JSON.stringify(card.examples),
+          nowIso,
+          nowIso,
+        )
+        if (Number(inserted.changes) === 0) {
+          const winner = db
+            .prepare("SELECT id, word FROM learning_cards WHERE normalized = ? LIMIT 1")
+            .get(card.normalized) as { id: string; word: string } | undefined
+          if (winner) result.existing.push({ id: String(winner.id), word: String(winner.word) })
+          else result.skipped.push(card.word)
+          continue
+        }
+        insertSkill.run(card.id, "recognition", nowIso, nowIso)
+        if (card.canSpell) insertSkill.run(card.id, "spelling", nowIso, nowIso)
+        result.created.push({ id: card.id, word: card.word })
+      }
+    })
+  }
+  return result
+}
+
 // ---------- review / mistakes ----------
 
 export interface ReviewInput {

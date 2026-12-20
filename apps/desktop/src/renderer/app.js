@@ -32,6 +32,12 @@ const state = {
   currentPage: "history",
   toastTimer: null,
   confirmResolver: null,
+  historySelectMode: false,
+  historySelected: new Set(),
+  historyMenu: null,
+  historyActionStatus: "",
+  historyBusy: false,
+  dictUi: { selectedId: null, menu: null, busy: false },
   goal: { goal: "", updatedAt: "" },
   goalLoaded: false,
   goalDirty: false,
@@ -451,6 +457,12 @@ function renderHistoryEmpty() {
   if (!list || !layout) return
   layout.classList.add("is-empty")
   if (toolbar) toolbar.hidden = true
+  state.historySelectMode = false
+  state.historySelected = new Set()
+  state.historyActionStatus = ""
+  closeHistoryMenu()
+  const selbar = $("#history-selection-bar")
+  if (selbar) selbar.hidden = true
   if (meta) meta.innerHTML = ""
   if (detail) detail.innerHTML = ""
   const legacy = state.legacy
@@ -492,6 +504,7 @@ function renderNoMatches(snapshot) {
     </div>
   `
   detail.innerHTML = `<div class="detail-empty"><b>没有匹配的词条</b></div>`
+  syncHistorySelectionUi(snapshot)
 }
 
 function renderHistory(snapshot) {
@@ -507,6 +520,10 @@ function renderHistory(snapshot) {
   state.historyError = null
   state.historyStale = false
   state.signature = snapshotSignature(snapshot)
+  const validKeys = new Set(snapshot.items.map((item) => item.key))
+  for (const key of [...state.historySelected]) {
+    if (!validKeys.has(key)) state.historySelected.delete(key)
+  }
 
   meta.innerHTML =
     snapshot.totalEntries > 0
@@ -536,9 +553,12 @@ function renderHistory(snapshot) {
   state.selectedKey = selected.key
 
   list.innerHTML = snapshot.items
-    .map(
-      (item) => `
-      <button class="history-row${item.key === state.selectedKey ? " is-selected" : ""}" type="button" data-entry-key="${escapeHtml(item.key)}" data-event-id="${escapeHtml(item.latestEventId)}">
+    .map((item) => {
+      const checking = state.historySelectMode
+      const checked = checking && state.historySelected.has(item.key)
+      return `
+      <button class="history-row${item.key === state.selectedKey ? " is-selected" : ""}${checking ? " is-check-mode" : ""}${checked ? " is-checked" : ""}" type="button" data-entry-key="${escapeHtml(item.key)}" data-event-id="${escapeHtml(item.latestEventId)}" data-entry-type="${escapeHtml(item.type)}" aria-pressed="${checked ? "true" : "false"}">
+        ${checking ? `<span class="row-check${checked ? " is-checked" : ""}" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.2 8.4 3.1 3.1 6.5-6.9" /></svg></span>` : ""}
         <span class="row-main">
           <span class="row-word">${escapeHtml(item.text)}</span>
           <span class="badge ${escapeHtml(item.type)}">${escapeHtml(item.type)}</span>
@@ -547,9 +567,10 @@ function renderHistory(snapshot) {
         <span class="row-preview">${escapeHtml(item.preview)}</span>
         <span class="row-meta"><span>${escapeHtml(item.lastAction)}</span><i>·</i><span>${escapeHtml(formatTime(item.lastSeenAt))}</span></span>
       </button>
-    `,
-    )
+    `
+    })
     .join("")
+  syncHistorySelectionUi(snapshot)
 
   const keepDetail =
     state.selectedEvent &&
@@ -569,6 +590,12 @@ function renderHistoryError(message) {
   if (!list || !layout) return
   state.historyError = message
   state.signature = ""
+  state.historySelectMode = false
+  state.historySelected = new Set()
+  state.historyActionStatus = ""
+  closeHistoryMenu()
+  const selbar = $("#history-selection-bar")
+  if (selbar) selbar.hidden = true
   if (meta) meta.innerHTML = ""
   if (toolbar) toolbar.hidden = true
   layout.classList.add("is-empty")
@@ -614,6 +641,223 @@ async function refreshHistory({ silent = false, reason = "manual" } = {}) {
     }
   }
   void reason
+}
+
+/* ---------------- A1: History selection / right-click / delete / manual cards ---------------- */
+
+function positionContextMenu(menu, x, y) {
+  if (!menu) return
+  const rect = menu.getBoundingClientRect()
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))
+  menu.style.left = `${left}px`
+  menu.style.top = `${top}px`
+}
+
+function closeHistoryMenu() {
+  const menu = $("#history-context-menu")
+  if (menu) menu.hidden = true
+  state.historyMenu = null
+}
+
+function closeDictMenu() {
+  const menu = $("#dictionary-context-menu")
+  if (menu) menu.hidden = true
+  state.dictUi.menu = null
+}
+
+function closeAllContextMenus() {
+  closeHistoryMenu()
+  closeDictMenu()
+}
+
+function syncHistorySelectionUi(snapshot = state.snapshot) {
+  const toggle = $("#history-select-toggle")
+  const bar = $("#history-selection-bar")
+  const count = $("#history-selected-count")
+  const selectAllBtn = $("#history-select-all-btn")
+  const makeBtn = $("#history-make-cards-btn")
+  const deleteBtn = $("#history-delete-selected-btn")
+  const status = $("#history-selection-status")
+  const items = snapshot?.items || []
+  const hasEntries = Boolean(snapshot && snapshot.totalEntries > 0)
+  if (toggle) {
+    toggle.hidden = !hasEntries
+    toggle.textContent = state.historySelectMode ? "完成" : "选择"
+    toggle.setAttribute("aria-pressed", state.historySelectMode ? "true" : "false")
+  }
+  if (bar) {
+    bar.hidden = !state.historySelectMode || !hasEntries || items.length === 0
+  }
+  const selectedKeys = state.historySelected
+  const selectedCount = items.filter((item) => selectedKeys.has(item.key)).length
+  const selectedWords = items.filter((item) => item.type === "word" && selectedKeys.has(item.key))
+  if (count) count.textContent = `已选 ${selectedCount} 项`
+  if (selectAllBtn) {
+    const allSelected = items.length > 0 && items.every((item) => selectedKeys.has(item.key))
+    selectAllBtn.textContent = allSelected ? "取消全选" : "全选"
+    selectAllBtn.disabled = items.length === 0 || state.historyBusy
+  }
+  if (makeBtn) {
+    makeBtn.disabled = state.historyBusy || selectedWords.length === 0
+    makeBtn.textContent = state.historyBusy ? "处理中…" : "制作单词卡片"
+  }
+  if (deleteBtn) deleteBtn.disabled = state.historyBusy || selectedCount === 0
+  if (status) status.textContent = state.historyActionStatus || ""
+}
+
+function setHistorySelectMode(on) {
+  state.historySelectMode = Boolean(on)
+  state.historySelected = new Set()
+  state.historyActionStatus = ""
+  closeHistoryMenu()
+  if (state.snapshot) renderHistory(state.snapshot)
+  else syncHistorySelectionUi()
+}
+
+function updateHistorySelectionDom() {
+  const list = $("#history-list")
+  if (list) {
+    for (const row of $$(".history-row", list)) {
+      const checked = state.historySelected.has(row.dataset.entryKey || "")
+      row.classList.toggle("is-checked", state.historySelectMode && checked)
+      row.setAttribute("aria-pressed", state.historySelectMode && checked ? "true" : "false")
+      const box = $(".row-check", row)
+      if (box) box.classList.toggle("is-checked", checked)
+    }
+  }
+  syncHistorySelectionUi()
+}
+
+function toggleHistorySelected(key) {
+  if (!key) return
+  if (state.historySelected.has(key)) state.historySelected.delete(key)
+  else state.historySelected.add(key)
+  state.historyActionStatus = ""
+  updateHistorySelectionDom()
+}
+
+function toggleHistorySelectAll() {
+  const items = state.snapshot?.items || []
+  if (items.length === 0) return
+  const allSelected = items.every((item) => state.historySelected.has(item.key))
+  state.historySelected = new Set(allSelected ? [] : items.map((item) => item.key))
+  state.historyActionStatus = ""
+  updateHistorySelectionDom()
+}
+
+function manualCardResultText(result) {
+  const parts = []
+  const listNames = (entries) => {
+    const names = (entries || []).map((entry) => (typeof entry === "string" ? entry : entry.word)).filter(Boolean)
+    if (names.length === 0) return ""
+    return names.length > 6 ? `${names.slice(0, 6).join("、")} 等` : names.join("、")
+  }
+  if (result?.created?.length) parts.push(`已制作 ${result.created.length} 张卡片：${listNames(result.created)}`)
+  if (result?.existing?.length) parts.push(`已有卡片：${listNames(result.existing)}`)
+  if (result?.missing?.length) parts.push(`词典未找到：${listNames(result.missing)}`)
+  if (result?.skipped?.length) parts.push(`已跳过：${listNames(result.skipped)}`)
+  return parts.join("；") || "没有可制作的单词"
+}
+
+async function runMakeCards(keys) {
+  const validKeys = [...new Set((keys || []).filter((key) => typeof key === "string" && key))]
+  if (validKeys.length === 0) {
+    toast("请选择单词记录")
+    return null
+  }
+  if (state.historyBusy) return null
+  state.historyBusy = true
+  syncHistorySelectionUi()
+  try {
+    const result = await api.historyMakeCards(validKeys)
+    if (!result?.ok) {
+      toast(result?.message || "制作单词卡片失败")
+      return null
+    }
+    const summary = manualCardResultText(result)
+    state.historyActionStatus = summary
+    toast(summary)
+    return result
+  } catch {
+    toast("制作单词卡片失败，请查看日志")
+    return null
+  } finally {
+    state.historyBusy = false
+    syncHistorySelectionUi()
+  }
+}
+
+async function makeSelectedHistoryCards() {
+  const items = state.snapshot?.items || []
+  const keys = items.filter((item) => item.type === "word" && state.historySelected.has(item.key)).map((item) => item.key)
+  if (keys.length === 0) {
+    toast("请选择单词记录")
+    return
+  }
+  await runMakeCards(keys)
+}
+
+async function performDeleteHistory(keys) {
+  if (state.historyBusy) return
+  const validKeys = [...new Set((keys || []).filter((key) => typeof key === "string" && key))]
+  if (validKeys.length === 0) return
+  state.historyBusy = true
+  closeHistoryMenu()
+  syncHistorySelectionUi()
+  try {
+    const result = await api.historyDelete(validKeys)
+    if (!result?.ok) {
+      toast(result?.message || "删除历史记录失败")
+      return
+    }
+    state.historySelected = new Set()
+    state.historySelectMode = false
+    state.historyActionStatus = ""
+    toast(`已删除 ${Number(result.deletedEntries ?? validKeys.length)} 条记录`)
+    await refreshHistory({ silent: false, reason: "delete" })
+  } catch {
+    toast("删除历史记录失败，请查看日志")
+  } finally {
+    state.historyBusy = false
+    if (state.snapshot) syncHistorySelectionUi()
+    else syncHistorySelectionUi(null)
+  }
+}
+
+async function confirmAndDeleteHistory(keys) {
+  const items = (state.snapshot?.items || []).filter((item) => keys.includes(item.key))
+  if (items.length === 0) return
+  const events = items.reduce((sum, item) => sum + Number(item.count || 0), 0)
+  const single = items.length === 1
+  const confirmed = await confirmAction({
+    title: single ? "删除词条？" : "删除所选记录？",
+    message: single
+      ? `将删除“${items[0].text}”及其全部 ${events} 条事件，此操作不可恢复。`
+      : `将删除 ${items.length} 条记录及其全部 ${events} 条事件，此操作不可恢复。`,
+    confirmLabel: "删除",
+    danger: true,
+  })
+  if (!confirmed) return
+  await performDeleteHistory(keys)
+}
+
+function openHistoryContextMenu(row, event) {
+  const key = row?.dataset?.entryKey
+  const item = (state.snapshot?.items || []).find((entry) => entry.key === key)
+  if (!item || item.type !== "word") {
+    closeHistoryMenu()
+    return
+  }
+  state.historyMenu = { key: item.key, text: item.text, count: Number(item.count || 0) }
+  if (item.key !== state.selectedKey || state.selectedEventId !== item.latestEventId) {
+    void selectHistoryItem(item.key, item.latestEventId)
+  }
+  closeDictMenu()
+  const menu = $("#history-context-menu")
+  if (!menu) return
+  menu.hidden = false
+  positionContextMenu(menu, event.clientX, event.clientY)
 }
 
 function resetHistoryFilters() {
@@ -1057,6 +1301,8 @@ function dictionaryGlyph(card) {
 
 function dictionaryCardHtml(card) {
   const ready = card.status === "ready"
+  const isPrimary = card.primary !== undefined ? Boolean(card.primary) : card.role === "primary" && ready
+  const selected = state.dictUi.selectedId === card.id
   const { glyph, className } = dictionaryGlyph(card)
   let numbers = "<span>—</span>"
   if (ready && card.id === "collocations") {
@@ -1067,8 +1313,8 @@ function dictionaryCardHtml(card) {
     numbers = `<span><b>${formatNumber(card.entries)}</b> entries</span><span><b>${formatNumber(card.aliases)}</b> aliases</span>`
   }
   return `
-    <article class="dict-card${card.role === "primary" && ready ? " is-primary" : ""}${ready ? "" : " is-unavailable"}">
-      <div class="dict-card-top"><span class="${className}">${escapeHtml(glyph)}</span></div>
+    <article class="dict-card${isPrimary && ready ? " is-primary" : ""}${ready ? "" : " is-unavailable"}${selected ? " is-selected" : ""}" data-dict-id="${escapeHtml(card.id)}" data-dict-status="${ready ? "ready" : "unavailable"}" data-dict-primary="${isPrimary ? "true" : "false"}" tabindex="0" aria-selected="${selected}">
+      <div class="dict-card-top"><span class="${className}">${escapeHtml(glyph)}</span>${isPrimary && ready ? '<span class="dict-primary-tag">主词典</span>' : ""}</div>
       <h3 class="dict-name">${escapeHtml(card.name)}</h3>
       <p class="dict-sub">${escapeHtml(card.subtitle)}</p>
       <div class="dict-numbers">${numbers}</div>
@@ -1089,14 +1335,19 @@ function dictionaryAddCardHtml() {
 function renderDictionary(report) {
   if (!report) return
   const ok = Boolean(report.ok)
+  closeDictMenu()
+  const allCards = [...(report.dictionaries || []), ...(report.added || [])]
+  if (state.dictUi.selectedId && !allCards.some((card) => card.id === state.dictUi.selectedId)) {
+    state.dictUi.selectedId = null
+  }
   const setText = (selector, text) => {
     const el = $(selector)
     if (el) el.textContent = text
   }
-  setText("#dict-total-entries", ok ? formatNumber(report.totals.entries) : "—")
-  setText("#dict-total-aliases", ok ? formatNumber(report.totals.aliases) : "—")
-  setText("#dict-total-collocations", ok ? formatNumber(report.totals.collocations) : "—")
-  setText("#dict-total-size", ok ? report.sizeLabel : report.sizeBytes ? report.sizeLabel : "—")
+  setText("#dict-total-entries", ok ? formatNumber(report.totals.entries) : formatNumber(report.totals?.entries ?? 0))
+  setText("#dict-total-aliases", ok ? formatNumber(report.totals.aliases) : formatNumber(report.totals?.aliases ?? 0))
+  setText("#dict-total-collocations", ok ? formatNumber(report.totals.collocations) : formatNumber(report.totals?.collocations ?? 0))
+  setText("#dict-total-size", report.sizeLabel || (report.sizeBytes ? report.sizeLabel : "—"))
   const grid = $("#dict-grid")
   if (grid) {
     const builtIn = (report.dictionaries || []).map(dictionaryCardHtml).join("")
@@ -1109,8 +1360,143 @@ function renderDictionary(report) {
     resetBtn.hidden = !report.isCustom
     resetBtn.disabled = !report.isCustom
   }
-  if (!ok && report.error) {
-    setStatusText($("#dict-action-status"), `默认词典不可用：${report.error}`, "error")
+  const status = $("#dict-action-status")
+  const hasReady = report.available !== undefined ? Boolean(report.available) : allCards.some((card) => card.status === "ready")
+  if (!hasReady) {
+    setStatusText(status, "当前没有可用的本地词典，查询将回退到 AI。", "error")
+  } else if (!ok && report.error) {
+    setStatusText(status, `默认词典文件不可用：${report.error}`, "error")
+  } else if (status && /^(默认词典不可用|默认词典文件不可用|当前没有可用的本地词典)/.test(status.textContent || "")) {
+    setStatusText(status, "", "")
+  }
+}
+
+function renderDictionarySelection() {
+  const grid = $("#dict-grid")
+  if (!grid) return
+  for (const card of $$(".dict-card[data-dict-id]", grid)) {
+    const selected = card.dataset.dictId === state.dictUi.selectedId
+    card.classList.toggle("is-selected", selected)
+    card.setAttribute("aria-selected", selected ? "true" : "false")
+  }
+}
+
+function dictCardById(id) {
+  const report = state.dictionary
+  if (!report) return null
+  return [...(report.dictionaries || []), ...(report.added || [])].find((card) => card.id === id) || null
+}
+
+function dictFallbackName(excludeId) {
+  const report = state.dictionary
+  if (!report) return ""
+  const cards = [...(report.dictionaries || []), ...(report.added || [])]
+  const fallback = cards.find((card) => card.id !== excludeId && card.status === "ready")
+  return fallback?.name || ""
+}
+
+function openDictionaryContextMenu(card, event) {
+  const id = card?.dataset?.dictId
+  const info = id ? dictCardById(id) : null
+  if (!info) {
+    closeDictMenu()
+    return
+  }
+  state.dictUi.selectedId = info.id
+  renderDictionarySelection()
+  closeHistoryMenu()
+  const primaryBtn = $("#dict-menu-primary")
+  if (primaryBtn) {
+    primaryBtn.disabled = Boolean(info.primary) || info.status !== "ready"
+    primaryBtn.textContent = info.primary ? "当前主词典" : "设为主词典"
+  }
+  const menu = $("#dictionary-context-menu")
+  if (!menu) return
+  state.dictUi.menu = { id: info.id }
+  menu.hidden = false
+  positionContextMenu(menu, event.clientX, event.clientY)
+}
+
+async function setDictionaryPrimaryCard(id) {
+  const card = dictCardById(id)
+  if (!card || state.dictUi.busy) return
+  if (card.primary) {
+    toast("这已经是主词典")
+    return
+  }
+  state.dictUi.busy = true
+  closeDictMenu()
+  const status = $("#dict-action-status")
+  setStatusText(status, `正在切换主词典…`, "")
+  try {
+    const result = await api.dictionarySetPrimary(id)
+    if (!result?.ok) {
+      const message = result?.message || "设置主词典失败。"
+      setStatusText(status, message, "error")
+      toast(message)
+      return
+    }
+    state.dictionary = result.report
+    state.dictionaryLoaded = true
+    renderDictionary(result.report)
+    const message = `主词典已切换为「${card.name}」`
+    setStatusText($("#dict-action-status"), message, "ok")
+    toast(message)
+  } catch {
+    setStatusText(status, "设置主词典失败，请查看日志。", "error")
+    toast("设置主词典失败，请查看日志")
+  } finally {
+    state.dictUi.busy = false
+  }
+}
+
+async function deleteDictionaryCard(id) {
+  const card = dictCardById(id)
+  if (!card || state.dictUi.busy) return
+  const fallback = dictFallbackName(id)
+  const impact = card.primary
+    ? fallback
+      ? `当前主词典将自动改用「${fallback}」。`
+      : "删除后将没有可用的本地词典，查询会回退到 AI。"
+    : ""
+  const message =
+    card.role === "added"
+      ? `将删除应用管理的词典副本「${card.name}」。${impact}原始选择的 MDX / SQLite 文件不会被删除。`
+      : `将从软件中移除内置词典「${card.name}」。${impact}原始词典数据库文件不会被删除。`
+  const confirmed = await confirmAction({
+    title: "删除词典？",
+    message,
+    confirmLabel: "删除",
+    danger: true,
+  })
+  if (!confirmed) return
+  state.dictUi.busy = true
+  closeDictMenu()
+  const status = $("#dict-action-status")
+  setStatusText(status, `正在删除词典…`, "")
+  try {
+    const result = await api.dictionaryDelete(id)
+    if (!result?.ok) {
+      const errorMessage = result?.message || "删除词典失败。"
+      setStatusText(status, errorMessage, "error")
+      toast(errorMessage)
+      return
+    }
+    state.dictionary = result.report
+    state.dictionaryLoaded = true
+    renderDictionary(result.report)
+    if (state.dictUi.selectedId === id) state.dictUi.selectedId = null
+    renderDictionarySelection()
+    const message = result.fallbackPrimaryName
+      ? `已删除「${card.name}」，主词典已切换为「${result.fallbackPrimaryName}」`
+      : `已删除「${card.name}」`
+    setStatusText($("#dict-action-status"), message, "ok")
+    toast(message)
+  } catch {
+    setStatusText(status, "删除词典失败，请查看日志。", "error")
+    toast("删除词典失败，请查看日志")
+  } finally {
+    state.dictUi.busy = false
   }
 }
 
@@ -2027,6 +2413,20 @@ async function addDictionaryPaths(paths) {
 }
 
 function showPage(page) {
+  closeAllContextMenus()
+  if (page !== "history" && state.historySelectMode) {
+    state.historySelectMode = false
+    state.historySelected = new Set()
+    state.historyActionStatus = ""
+    const bar = $("#history-selection-bar")
+    if (bar) bar.hidden = true
+    const toggle = $("#history-select-toggle")
+    if (toggle) toggle.textContent = "选择"
+  }
+  if (page !== "dictionary") {
+    state.dictUi.selectedId = null
+    renderDictionarySelection()
+  }
   if (state.currentPage === "pairing" && page !== "pairing") {
     hidePairingToken()
     setStatusText($("#pair-token-status"), "", "")
@@ -2097,7 +2497,41 @@ function wireEvents() {
   $("#dict-reset-path-btn")?.addEventListener("click", () => handleDictionaryAction("reset-default-path"))
   $("#dict-grid")?.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest("[data-open-add-dict]")) openDictAddModal()
+    if (target?.closest("[data-open-add-dict]")) {
+      openDictAddModal()
+      return
+    }
+    const card = target?.closest(".dict-card[data-dict-id]")
+    if (card) {
+      state.dictUi.selectedId = card.dataset.dictId || null
+      closeDictMenu()
+      renderDictionarySelection()
+      return
+    }
+    state.dictUi.selectedId = null
+    closeDictMenu()
+    renderDictionarySelection()
+  })
+  $("#dict-grid")?.addEventListener("contextmenu", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const card = target?.closest(".dict-card[data-dict-id]")
+    if (!card) {
+      closeDictMenu()
+      return
+    }
+    event.preventDefault()
+    openDictionaryContextMenu(card, event)
+  })
+  $("#dictionary-context-menu")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const button = target?.closest("button[data-dict-menu]")
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return
+    const id = state.dictUi.menu?.id
+    const action = button.dataset.dictMenu
+    closeDictMenu()
+    if (!id) return
+    if (action === "primary") void setDictionaryPrimaryCard(id)
+    else if (action === "delete") void deleteDictionaryCard(id)
   })
   $("#dict-add-file-btn")?.addEventListener("click", async () => {
     const picked = await api.dictionaryPickFiles()
@@ -2194,11 +2628,25 @@ function wireEvents() {
       finishConfirm(false)
       return
     }
+    if (event.key === "Escape" && (state.historyMenu || state.dictUi.menu)) {
+      event.preventDefault()
+      closeAllContextMenus()
+      return
+    }
     const dictBackdrop = $("#dict-add-backdrop")
     if (event.key === "Escape" && dictBackdrop && !dictBackdrop.hidden) {
       event.preventDefault()
       closeDictAddModal()
     }
+  })
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (state.historyMenu && !target?.closest("#history-context-menu")) closeHistoryMenu()
+    if (state.dictUi.menu && !target?.closest("#dictionary-context-menu")) closeDictMenu()
+  })
+  document.addEventListener("contextmenu", (event) => {
+    if (event.defaultPrevented) return
+    closeAllContextMenus()
   })
 
   const searchInput = $("#history-search")
@@ -2242,11 +2690,47 @@ function wireEvents() {
     }
     refreshHistory({ silent: false, reason: "filter" })
   })
+  $("#history-select-toggle")?.addEventListener("click", () => {
+    setHistorySelectMode(!state.historySelectMode)
+  })
+  $("#history-selection-bar")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target) return
+    if (target.closest("#history-select-all-btn")) toggleHistorySelectAll()
+    else if (target.closest("#history-make-cards-btn")) void makeSelectedHistoryCards()
+    else if (target.closest("#history-delete-selected-btn")) void confirmAndDeleteHistory([...state.historySelected])
+    else if (target.closest("#history-select-done-btn")) setHistorySelectMode(false)
+  })
+  $("#history-list")?.addEventListener("contextmenu", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const row = target?.closest(".history-row")
+    event.preventDefault()
+    if (!row || row.dataset.entryType !== "word") {
+      closeHistoryMenu()
+      return
+    }
+    openHistoryContextMenu(row, event)
+  })
+  $("#history-context-menu")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const button = target?.closest("button[data-history-menu]")
+    if (!button) return
+    const menu = state.historyMenu
+    const action = button.dataset.historyMenu
+    closeHistoryMenu()
+    if (!menu?.key) return
+    if (action === "make-card") void runMakeCards([menu.key])
+    else if (action === "delete") void confirmAndDeleteHistory([menu.key])
+  })
   $("#history-list")?.addEventListener("click", (event) => {
     const target = event.target
     if (!(target instanceof Element)) return
     const row = target.closest(".history-row")
     if (row) {
+      if (state.historySelectMode) {
+        toggleHistorySelected(row.dataset.entryKey)
+        return
+      }
       selectHistoryItem(row.dataset.entryKey, row.dataset.eventId)
       return
     }
@@ -2459,6 +2943,10 @@ function lnCurrentQuestion() {
 function applyLearningSnapshot(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return
   const ln = state.learning
+  const previousCards = ln.snapshot?.cards || []
+  const previousIds = new Set(previousCards.map((card) => card.id))
+  const hasNewCards =
+    Boolean(ln.snapshot) && (snapshot.cards || []).some((card) => !previousIds.has(card.id))
   if (ln.sessionDay && snapshot.today && snapshot.today !== ln.sessionDay) {
     ln.cardSessionReady = false
     ln.cardQueue = []
@@ -2475,10 +2963,21 @@ function applyLearningSnapshot(snapshot) {
     ln.emptyReason = ""
     ln.error = ""
     ln.errorCode = ""
+  } else if (hasNewCards && ln.practiceBuilt) {
+    // Manual cards (or newly generated cards) joined today's pool; rebuild Practice on next open.
+    ln.practiceBuilt = false
+    ln.practiceQueue = []
+    ln.practicePos = 0
+    ln.practiceAnswer = null
+    ln.practiceDone = 0
+    ln.practiceCorrect = 0
+    ln.practiceBusy = false
+    ln.spellingValue = ""
   }
   ln.sessionDay = snapshot.today || ln.sessionDay
   ln.snapshot = snapshot
   ln.loaded = true
+  if (hasNewCards && ln.cardSessionReady) lnAppendNewDueCards()
 }
 
 function lnSkillDue(skill, nowMs) {
@@ -3031,7 +3530,11 @@ function renderLearningTabs() {
   if (!tabs) return
   const ln = state.learning
   const cardCount = ln.cardSessionReady ? ln.cardQueue.length : 0
-  const practiceCount = ln.practiceBuilt ? Math.max(0, ln.practiceQueue.length - ln.practicePos) : 0
+  const plannedPracticeCount =
+    (ln.snapshot?.practicePlan?.choiceCardIds?.length || 0) + (ln.snapshot?.practicePlan?.spellingCardIds?.length || 0)
+  const practiceCount = ln.practiceBuilt
+    ? Math.max(0, ln.practiceQueue.length - ln.practicePos)
+    : plannedPracticeCount
   const mistakeCount = ln.snapshot?.mistakes?.length || 0
   const tabButton = (id, label, count, warn) => `
     <button class="el-ln-tab${ln.tab === id ? " is-active" : ""}" type="button" role="tab" aria-selected="${ln.tab === id}" data-ln-action="tab" data-tab="${id}">
@@ -3277,6 +3780,7 @@ async function openLearning() {
   }
   applyLearningSnapshot(res.state)
   if (!ln.cardSessionReady) buildCardSession()
+  else lnAppendNewDueCards()
   await lnEnsureDailyCards()
   renderLearning()
   if (ln.tab === "practice") lnFocusSpellInput()

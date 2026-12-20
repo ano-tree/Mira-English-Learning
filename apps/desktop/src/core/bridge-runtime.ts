@@ -5,7 +5,7 @@ import { DEFAULT_BRIDGE_PORT } from "../../../../packages/plugin/src/core/consta
 import { ServiceError } from "../../../../packages/plugin/src/core/service.ts"
 import { APP_VERSION } from "./paths.ts"
 import { VocabService } from "../../../../packages/plugin/src/core/service.ts"
-import { DictionaryLibrary, listAddedDictionaries } from "./dictionary-library.ts"
+import { createDictionaryLibrary } from "./dictionary-registry.ts"
 import type { LocalDatabase } from "./db.ts"
 import type { Logger } from "./logger.ts"
 import { getSetting, setSetting } from "./repository.ts"
@@ -52,8 +52,7 @@ export async function startAppBridge(options: {
   if (!fs.existsSync(dictionaryPath)) {
     logger?.warn("local dictionary file not found", { path: dictionaryPath })
   }
-  const added = await listAddedDictionaries(database).catch(() => [])
-  const library = new DictionaryLibrary({ primaryPath: dictionaryPath, added, logger })
+  const library = await createDictionaryLibrary(database, dictionaryPath, logger)
   const dictionary = library.available ? library : undefined
 
   const generate =

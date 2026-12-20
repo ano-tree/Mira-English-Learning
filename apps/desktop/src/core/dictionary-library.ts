@@ -5,7 +5,6 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import {
-  Dictionary,
   morphologyCandidates,
   normalizeLookupKey,
   type DictionaryHit,
@@ -371,52 +370,136 @@ function rowToCustomHit(row: CustomEntryRow | undefined, id: string, name: strin
   return hit
 }
 
-function lookupInAddedFile(filePath: string, id: string, name: string, key: string): DictionaryHit | undefined {
-  const db = new DatabaseSync(filePath, { readOnly: true })
-  try {
-    const direct = db
-      .prepare(
-        "SELECT source, headword, phonetic_uk, phonetic_us, senses_json, examples_json FROM entries WHERE normalized = ? ORDER BY rowid LIMIT 1",
-      )
-      .get(key) as unknown as CustomEntryRow | undefined
-    const directHit = rowToCustomHit(direct, id, name, "exact")
-    if (directHit) return directHit
-    const alias = db
-      .prepare(
-        `SELECT e.source AS source, e.headword AS headword, e.phonetic_uk AS phonetic_uk, e.phonetic_us AS phonetic_us,
-                e.senses_json AS senses_json, e.examples_json AS examples_json
-         FROM aliases a JOIN entries e ON e.source = a.source AND e.normalized = a.target
-         WHERE a.normalized = ? ORDER BY a.rowid LIMIT 1`,
-      )
-      .get(key) as unknown as CustomEntryRow | undefined
-    return rowToCustomHit(alias, id, name, "alias")
-  } finally {
-    try {
-      db.close()
-    } catch {
-      // ignore
-    }
+type BuiltinSource = "oald" | "merriam"
+const BUILTIN_SOURCES: BuiltinSource[] = ["oald", "merriam"]
+export const BUILTIN_DICTIONARY_IDS = ["oald", "merriam", "collocations"] as const
+
+interface LookupProvider {
+  id: string
+  kind: "builtin" | "added"
+  path: string
+  sources: BuiltinSource[]
+  info?: AddedDictionaryInfo
+}
+
+function rowToBuiltinHit(row: CustomEntryRow | undefined, match: DictionaryHit["match"]): DictionaryHit | undefined {
+  if (!row) return undefined
+  const source = String(row.source || "")
+  if (source !== "oald" && source !== "merriam") return undefined
+  const senses = parseSenses(row.senses_json)
+  const examples = parseExamples(row.examples_json)
+  if (senses.length === 0 && examples.length === 0) return undefined
+  const hit: DictionaryHit = {
+    source: source as DictionarySource,
+    headword: String(row.headword || ""),
+    senses,
+    examples,
+    match,
   }
+  const phonetic: Phonetic = {}
+  if (row.phonetic_uk) phonetic.uk = row.phonetic_uk
+  if (row.phonetic_us) phonetic.us = row.phonetic_us
+  if (phonetic.uk || phonetic.us) hit.phonetic = phonetic
+  return hit
+}
+
+function lookupAddedDirect(db: DatabaseSync, info: AddedDictionaryInfo, key: string): DictionaryHit | undefined {
+  const direct = db
+    .prepare(
+      "SELECT source, headword, phonetic_uk, phonetic_us, senses_json, examples_json FROM entries WHERE normalized = ? ORDER BY rowid LIMIT 1",
+    )
+    .get(key) as unknown as CustomEntryRow | undefined
+  return rowToCustomHit(direct, info.id, info.name, "exact")
+}
+
+function lookupAddedAlias(db: DatabaseSync, info: AddedDictionaryInfo, key: string): DictionaryHit | undefined {
+  const alias = db
+    .prepare(
+      `SELECT e.source AS source, e.headword AS headword, e.phonetic_uk AS phonetic_uk, e.phonetic_us AS phonetic_us,
+              e.senses_json AS senses_json, e.examples_json AS examples_json
+       FROM aliases a JOIN entries e ON e.source = a.source AND e.normalized = a.target
+       WHERE a.normalized = ? ORDER BY a.rowid LIMIT 1`,
+    )
+    .get(key) as unknown as CustomEntryRow | undefined
+  return rowToCustomHit(alias, info.id, info.name, "alias")
+}
+
+function lookupBuiltinDirect(db: DatabaseSync, sources: BuiltinSource[], key: string): DictionaryHit | undefined {
+  if (sources.length === 0) return undefined
+  const stmt = db.prepare(
+    "SELECT source, headword, phonetic_uk, phonetic_us, senses_json, examples_json FROM entries WHERE source = ? AND normalized = ? LIMIT 1",
+  )
+  for (const source of sources) {
+    const row = stmt.get(source, key) as unknown as CustomEntryRow | undefined
+    const hit = rowToBuiltinHit(row, "exact")
+    if (hit) return hit
+  }
+  return undefined
+}
+
+function lookupBuiltinAlias(db: DatabaseSync, sources: BuiltinSource[], key: string): DictionaryHit | undefined {
+  if (sources.length === 0) return undefined
+  const stmt = db.prepare(
+    `SELECT e.source AS source, e.headword AS headword, e.phonetic_uk AS phonetic_uk, e.phonetic_us AS phonetic_us,
+            e.senses_json AS senses_json, e.examples_json AS examples_json
+     FROM aliases a JOIN entries e ON e.source = a.source AND e.normalized = a.target
+     WHERE a.source = ? AND a.normalized = ? LIMIT 1`,
+  )
+  for (const source of sources) {
+    const row = stmt.get(source, key) as unknown as CustomEntryRow | undefined
+    const hit = rowToBuiltinHit(row, "alias")
+    if (hit) return hit
+  }
+  return undefined
+}
+
+export interface DictionaryLibraryOptions {
+  primaryPath?: string
+  added?: AddedDictionaryInfo[]
+  /** Stable id of the user-selected primary dictionary ("oald", "merriam", "collocations", or an added id). */
+  primaryId?: string | null
+  /** Built-in dictionary cards removed from the app (e.g. ["oald"]). */
+  disabledBuiltins?: string[]
+  logger?: Logger
 }
 
 export class DictionaryLibrary implements DictionaryLookup {
-  private readonly primary?: Dictionary
-  private readonly added: AddedDictionaryInfo[]
+  private readonly providers: LookupProvider[]
   readonly available: boolean
 
-  constructor(options: { primaryPath?: string; added?: AddedDictionaryInfo[]; logger?: Logger }) {
-    let primary: Dictionary | undefined
-    if (options.primaryPath && fs.existsSync(options.primaryPath)) {
+  constructor(options: DictionaryLibraryOptions) {
+    const primaryId = typeof options.primaryId === "string" && options.primaryId.trim() ? options.primaryId.trim() : null
+    const disabledBuiltins = new Set(
+      (Array.isArray(options.disabledBuiltins) ? options.disabledBuiltins : []).filter(
+        (id): id is string =>
+          typeof id === "string" && (BUILTIN_DICTIONARY_IDS as readonly string[]).includes(id),
+      ),
+    )
+    const enabledSources = BUILTIN_SOURCES.filter((source) => !disabledBuiltins.has(source))
+    const primaryBuiltin = primaryId === "oald" || primaryId === "merriam" ? (primaryId as BuiltinSource) : null
+    const builtinSources: BuiltinSource[] =
+      primaryBuiltin && enabledSources.includes(primaryBuiltin)
+        ? [primaryBuiltin, ...enabledSources.filter((source) => source !== primaryBuiltin)]
+        : [...enabledSources]
+    const primaryPath = options.primaryPath || ""
+    let builtinUsable = false
+    if (builtinSources.length > 0 && primaryPath && fs.existsSync(primaryPath)) {
       try {
-        primary = new Dictionary(options.primaryPath)
+        const probe = new DatabaseSync(primaryPath, { readOnly: true })
+        try {
+          probe.prepare("SELECT source, normalized FROM entries LIMIT 0")
+          probe.prepare("SELECT source, normalized, target FROM aliases LIMIT 0")
+          builtinUsable = true
+        } finally {
+          probe.close()
+        }
       } catch (error) {
         options.logger?.warn("primary dictionary unavailable", {
           error: error instanceof Error ? error.message : String(error),
         })
       }
     }
-    this.primary = primary
-    this.added = []
+    const addedProviders: LookupProvider[] = []
     for (const item of options.added || []) {
       if (!fs.existsSync(item.path)) {
         options.logger?.warn("added dictionary file missing", { id: item.id })
@@ -427,43 +510,78 @@ export class DictionaryLibrary implements DictionaryLookup {
         options.logger?.warn("added dictionary invalid", { id: item.id, error: inspection.error })
         continue
       }
-      this.added.push(item)
+      addedProviders.push({ id: item.id, kind: "added", path: item.path, sources: [], info: item })
     }
-    this.available = Boolean(primary) || this.added.length > 0
+    const builtinProvider: LookupProvider | null = builtinUsable
+      ? { id: "builtin", kind: "builtin", path: primaryPath, sources: builtinSources }
+      : null
+    // Priority: a user-selected added dictionary goes first, then built-ins (with source order
+    // honoring a selected built-in primary), then the remaining added dictionaries in import order.
+    const ordered: LookupProvider[] = []
+    const primaryAdded = primaryId
+      ? addedProviders.find((item) => item.kind === "added" && item.id === primaryId)
+      : undefined
+    if (primaryAdded) ordered.push(primaryAdded)
+    if (builtinProvider) ordered.push(builtinProvider)
+    for (const item of addedProviders) {
+      if (item === primaryAdded) continue
+      ordered.push(item)
+    }
+    this.providers = ordered
+    this.available = ordered.length > 0
   }
 
-  lookup(text: string, type?: TextType): DictionaryHit | undefined {
-    if (this.primary) {
-      try {
-        const hit = this.primary.lookup(text, type)
-        if (hit) return hit
-      } catch {
-        // Fall through to added dictionaries when the primary file is temporarily unreadable.
-      }
-    }
-    if (this.added.length === 0) return undefined
+  lookup(text: string, _type?: TextType): DictionaryHit | undefined {
     const key = normalizeLookupKey(text)
-    if (!key) return undefined
-    for (const item of this.added) {
-      try {
-        const hit = lookupInAddedFile(item.path, item.id, item.name, key)
-        if (hit) return hit
-      } catch {
-        // Skip unreadable added dictionary and keep searching.
-      }
-    }
-    if (!/^[a-z][a-z'’-]*$/.test(key)) return undefined
-    for (const candidate of morphologyCandidates(key)) {
-      for (const item of this.added) {
+    if (!key || this.providers.length === 0) return undefined
+    const opened: Array<{ provider: LookupProvider; db: DatabaseSync }> = []
+    try {
+      for (const provider of this.providers) {
         try {
-          const hit = lookupInAddedFile(item.path, item.id, item.name, candidate)
-          if (hit) return { ...hit, match: "morphology" }
+          opened.push({ provider, db: new DatabaseSync(provider.path, { readOnly: true }) })
         } catch {
-          // ignore unreadable file
+          // Skip a temporarily unreadable file; the next dictionary still works.
+        }
+      }
+      const direct = (provider: LookupProvider, db: DatabaseSync, lookupKey: string) =>
+        provider.kind === "builtin"
+          ? lookupBuiltinDirect(db, provider.sources, lookupKey)
+          : lookupAddedDirect(db, provider.info!, lookupKey)
+      const alias = (provider: LookupProvider, db: DatabaseSync, lookupKey: string) =>
+        provider.kind === "builtin"
+          ? lookupBuiltinAlias(db, provider.sources, lookupKey)
+          : lookupAddedAlias(db, provider.info!, lookupKey)
+      // Direct articles across all dictionaries in priority order beat aliases; aliases beat morphology.
+      for (const { provider, db } of opened) {
+        const hit = direct(provider, db, key)
+        if (hit) return hit
+      }
+      for (const { provider, db } of opened) {
+        const hit = alias(provider, db, key)
+        if (hit) return hit
+      }
+      // Phrase lookup stays exact; only single lexical words get inflection fallbacks.
+      if (!/^[a-z][a-z'’-]*$/.test(key)) return undefined
+      for (const candidate of morphologyCandidates(key)) {
+        for (const { provider, db } of opened) {
+          const hit = direct(provider, db, candidate)
+          if (hit) return { ...hit, match: "morphology" }
+        }
+        for (const { provider, db } of opened) {
+          const hit = alias(provider, db, candidate)
+          if (hit) return { ...hit, match: "morphology" }
+        }
+      }
+      return undefined
+    } finally {
+      for (const { db } of opened) {
+        try {
+          db.close()
+        } catch {
+          // ignore close failures
         }
       }
     }
-    return undefined
   }
 
   close(): void {

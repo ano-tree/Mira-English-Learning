@@ -152,9 +152,9 @@ function rowToHit(row: EntryRow, match: DictionaryMatch): DictionaryHit | undefi
   return hit
 }
 
-function findDirect(db: DatabaseSync, key: string): DictionaryHit | undefined {
+function findDirect(db: DatabaseSync, key: string, sources: readonly string[] = SOURCES): DictionaryHit | undefined {
   const statement = db.prepare(ENTRY_SQL)
-  for (const source of SOURCES) {
+  for (const source of sources) {
     const row = statement.get(source, key) as unknown as EntryRow | undefined
     if (row) {
       const hit = rowToHit(row, "exact")
@@ -164,9 +164,9 @@ function findDirect(db: DatabaseSync, key: string): DictionaryHit | undefined {
   return undefined
 }
 
-function findAlias(db: DatabaseSync, key: string): DictionaryHit | undefined {
+function findAlias(db: DatabaseSync, key: string, sources: readonly string[] = SOURCES): DictionaryHit | undefined {
   const statement = db.prepare(ALIAS_SQL)
-  for (const source of SOURCES) {
+  for (const source of sources) {
     // The JOIN guarantees we only return hits whose target article actually exists.
     const row = statement.get(source, key) as unknown as EntryRow | undefined
     if (row) {
@@ -222,22 +222,34 @@ export class Dictionary implements DictionaryLookup {
     })
   }
 
-  lookup(text: string, _type?: TextType): DictionaryHit | undefined {
+  lookupDirect(text: string, sources: readonly string[] = SOURCES): DictionaryHit | undefined {
+    const key = normalizeLookupKey(text)
+    if (!key) return undefined
+    return this.withDb((db) => findDirect(db, key, sources))
+  }
+
+  lookupAlias(text: string, sources: readonly string[] = SOURCES): DictionaryHit | undefined {
+    const key = normalizeLookupKey(text)
+    if (!key) return undefined
+    return this.withDb((db) => findAlias(db, key, sources))
+  }
+
+  lookup(text: string, _type?: TextType, sources: readonly string[] = SOURCES): DictionaryHit | undefined {
     const key = normalizeLookupKey(text)
     if (!key) return undefined
     return this.withDb((db) => {
       // A real article in either dictionary beats a redirect in the other: OALD redirects a few
       // derived words to a less precise root (implementation -> implement, latency -> latent),
       // while Merriam-Webster carries the actual headword.
-      const direct = findDirect(db, key)
+      const direct = findDirect(db, key, sources)
       if (direct) return direct
-      const alias = findAlias(db, key)
+      const alias = findAlias(db, key, sources)
       if (alias) return alias
 
       // Phrase lookup stays exact; only single lexical words get inflection fallbacks.
       if (!/^[a-z][a-z'’-]*$/.test(key)) return undefined
       for (const candidate of morphologyCandidates(key)) {
-        const hit = findDirect(db, candidate) ?? findAlias(db, candidate)
+        const hit = findDirect(db, candidate, sources) ?? findAlias(db, candidate, sources)
         if (hit) return { ...hit, match: "morphology" }
       }
       return undefined

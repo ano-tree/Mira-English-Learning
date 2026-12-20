@@ -84,7 +84,7 @@
         <div class="el-side-spacer"></div>
 
         <div class="el-side-foot">
-          <span class="el-version" id="app-version">v0.21.0</span>
+          <span class="el-version" id="app-version">v0.22.0</span>
           <button class="el-settings-link" type="button" data-page="settings">
             <span class="icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -132,6 +132,17 @@
                   <button class="chip" type="button" data-filter="sentence" aria-pressed="false">Sentences <span data-count="sentence">0</span></button>
                 </div>
                 <span class="toolbar-note" id="history-count" aria-live="polite">0 entries</span>
+                <button class="btn subtle el-history-select-toggle" id="history-select-toggle" type="button">选择</button>
+              </div>
+              <div class="el-history-selectbar" id="history-selection-bar" hidden>
+                <span class="el-select-count" id="history-selected-count">已选 0 项</span>
+                <div class="el-select-actions">
+                  <button class="btn subtle" id="history-select-all-btn" type="button">全选</button>
+                  <button class="btn subtle" id="history-make-cards-btn" type="button">制作单词卡片</button>
+                  <button class="btn subtle is-danger" id="history-delete-selected-btn" type="button">删除所选</button>
+                  <button class="btn ghost" id="history-select-done-btn" type="button">完成</button>
+                </div>
+                <span class="el-select-status" id="history-selection-status" role="status"></span>
               </div>
               <div class="history-layout" id="history-layout">
                 <div class="history-list" id="history-list" aria-live="polite" aria-busy="true">
@@ -397,6 +408,14 @@
       </main>
     </div>
     <div class="el-toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="el-context-menu" id="history-context-menu" role="menu" aria-label="单词记录操作" hidden>
+      <button type="button" role="menuitem" data-history-menu="make-card">制作单词卡片</button>
+      <button type="button" role="menuitem" data-history-menu="delete" class="is-danger">删除</button>
+    </div>
+    <div class="el-context-menu" id="dictionary-context-menu" role="menu" aria-label="词典操作" hidden>
+      <button type="button" role="menuitem" data-dict-menu="primary" id="dict-menu-primary">设为主词典</button>
+      <button type="button" role="menuitem" data-dict-menu="delete" id="dict-menu-delete" class="is-danger">删除</button>
+    </div>
     <div class="el-modal-backdrop" id="dict-add-backdrop" hidden>
       <div class="el-modal el-dict-add-modal" role="dialog" aria-modal="true" aria-labelledby="dict-add-title">
         <h3 id="dict-add-title">添加新词典</h3>

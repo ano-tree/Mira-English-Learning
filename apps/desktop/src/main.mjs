@@ -143,31 +143,14 @@ function opError(error, fallbackMessage = "操作失败，请稍后重试。") {
 }
 
 async function dictionaryReport() {
-  const defaultPath = core.paths.resolveDictionaryPath()
-  const report = core.dictionaryInfo.inspectDictionary(activeDictionaryPath)
-  let added = []
-  try {
-    added = (await core.dictionaryLibrary.listAddedDictionaries(database)).map((info) => ({
-      id: info.id,
-      name: info.name,
-      subtitle: info.source === "sqlite" ? "SQLite 词典" : "MDX 导入词典",
-      role: "added",
-      status: "ready",
-      entries: info.entries,
-      sizeBytes: info.sizeBytes,
-      importedAt: info.importedAt,
-    }))
-  } catch (error) {
-    logger?.warn("added dictionary list failed", { error: error instanceof Error ? error.message : String(error) })
-  }
-  return {
-    ...report,
-    defaultPath,
-    isCustom: path.resolve(activeDictionaryPath) !== path.resolve(defaultPath),
+  return core.dictionaryRegistry.buildDictionaryReport({
+    database,
+    activeDictionaryPath,
     dictionaryAvailable: Boolean(bridgeHandle?.dictionaryAvailable),
     bridgePort: bridgeHandle?.port ?? null,
-    added,
-  }
+    defaultPath: core.paths.resolveDictionaryPath(),
+    logger,
+  })
 }
 
 async function restartBridgeForDictionary(nextPath, reason) {
@@ -461,10 +444,44 @@ function registerIpc() {
 
   // ---------------- Learning ----------------
 
-  const buildLearningDictionary = async () => {
-    const added = await core.dictionaryLibrary.listAddedDictionaries(database)
-    return new core.dictionaryLibrary.DictionaryLibrary({ primaryPath: activeDictionaryPath, added, logger })
-  }
+  const buildLearningDictionary = async () =>
+    core.dictionaryRegistry.createDictionaryLibrary(database, activeDictionaryPath, logger)
+
+  // ---------------- History management (A1) ----------------
+
+  ipcMain.handle("history:delete", async (_event, rawKeys) => {
+    if (!Array.isArray(rawKeys) || rawKeys.length === 0) {
+      return { ok: false, code: "INVALID_INPUT", message: "请选择要删除的记录。" }
+    }
+    try {
+      const result = await database.write((db) => core.repository.deleteHistoryEntries(db, rawKeys))
+      logger.info("history entries deleted", { entries: result.deletedEntries, events: result.deletedEvents })
+      return { ok: true, ...result }
+    } catch (error) {
+      logger.warn("history delete failed", { error: error instanceof Error ? error.message : String(error) })
+      return opError(error, "删除历史记录失败。")
+    }
+  })
+
+  ipcMain.handle("history:make-cards", async (_event, rawKeys) => {
+    if (!Array.isArray(rawKeys) || rawKeys.length === 0) {
+      return { ok: false, code: "INVALID_INPUT", message: "请选择要制作卡片的单词。" }
+    }
+    try {
+      const dictionary = await buildLearningDictionary()
+      const result = await core.learning.createManualCards(database, dictionary, rawKeys)
+      logger.info("manual cards created", {
+        created: result.created.length,
+        existing: result.existing.length,
+        missing: result.missing.length,
+        skipped: result.skipped.length,
+      })
+      return { ok: true, ...result }
+    } catch (error) {
+      logger.warn("manual card creation failed", { error: error instanceof Error ? error.message : String(error) })
+      return opError(error, "制作单词卡片失败。")
+    }
+  })
 
   ipcMain.handle("learning:state", async () => {
     try {
@@ -562,6 +579,55 @@ function registerIpc() {
   ipcMain.handle("dictionary:get", async () => dictionaryReport())
 
   ipcMain.handle("dictionary:recheck", async () => dictionaryReport())
+
+  ipcMain.handle("dictionary:set-primary", async (_event, id) => {
+    if (typeof id !== "string" || !id.trim()) {
+      return { ok: false, code: "INVALID_DICTIONARY", message: "词典 ID 无效。" }
+    }
+    try {
+      const result = await core.dictionaryRegistry.setDictionaryPrimary(database, id, {
+        activeDictionaryPath,
+        backupsDir: paths.backupsDir,
+        defaultPath: core.paths.resolveDictionaryPath(),
+        logger,
+      })
+      const bridge = await restartBridgeForDictionary(activeDictionaryPath, "dictionary-primary")
+      logger.info("dictionary primary changed", { id: result.primaryId, backup: path.basename(result.backupFile) })
+      return { ok: true, primaryId: result.primaryId, report: await dictionaryReport(), bridge }
+    } catch (error) {
+      const payload = opError(error, "设置主词典失败。")
+      logger.warn("dictionary primary change failed", { code: payload.code })
+      return payload
+    }
+  })
+
+  ipcMain.handle("dictionary:delete", async (_event, id) => {
+    if (typeof id !== "string" || !id.trim()) {
+      return { ok: false, code: "INVALID_DICTIONARY", message: "词典 ID 无效。" }
+    }
+    try {
+      const result = await core.dictionaryRegistry.deleteDictionary(database, id, {
+        activeDictionaryPath,
+        dictDir: path.join(paths.dataDir, "dictionaries"),
+        backupsDir: paths.backupsDir,
+        defaultPath: core.paths.resolveDictionaryPath(),
+        logger,
+      })
+      const bridge = await restartBridgeForDictionary(activeDictionaryPath, "dictionary-delete")
+      logger.info("dictionary deleted via ui", {
+        id: result.deletedId,
+        kind: result.kind,
+        removedFile: result.removedFile,
+        fallbackPrimaryId: result.fallbackPrimaryId,
+        backup: path.basename(result.backupFile),
+      })
+      return { ok: true, ...result, report: await dictionaryReport(), bridge }
+    } catch (error) {
+      const payload = opError(error, "删除词典失败。")
+      logger.warn("dictionary delete failed", { code: payload.code })
+      return payload
+    }
+  })
 
   ipcMain.handle("dictionary:open-folder", async () => {
     const dir = activeDictionaryPath ? path.dirname(activeDictionaryPath) : paths.dataDir
@@ -949,6 +1015,7 @@ async function boot() {
     loadCore("goal.ts"),
     loadCore("dictionary-info.ts"),
     loadCore("dictionary-library.ts"),
+    loadCore("dictionary-registry.ts"),
     loadCore("providers.ts"),
     loadCore("ai-adapter.ts"),
     loadCore("secrets.ts"),
@@ -969,6 +1036,7 @@ async function boot() {
     goalModule,
     dictionaryInfoModule,
     dictionaryLibraryModule,
+    dictionaryRegistryModule,
     providersModule,
     aiAdapterModule,
     secretsModule,
@@ -1069,6 +1137,7 @@ async function boot() {
     goal: goalModule,
     dictionaryInfo: dictionaryInfoModule,
     dictionaryLibrary: dictionaryLibraryModule,
+    dictionaryRegistry: dictionaryRegistryModule,
     providers: providersModule,
     aiAdapter: aiAdapterModule,
     aiRuntime: aiRuntimeModule,
