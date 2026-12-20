@@ -27,6 +27,8 @@ let systemProxy = null
 let proxyEnsureInFlight = false
 let pairingRotateInFlight = false
 let dictionaryImportInFlight = false
+let learningGenerateInFlight = false
+let speechService = null
 let bridgeActivity = createEmptyBridgeActivity()
 let shutdownComplete = false
 let shuttingDown = false
@@ -43,6 +45,11 @@ async function shutdown() {
     if (database) await database.close()
   } catch (error) {
     logger?.warn("database close failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+  try {
+    speechService?.close()
+  } catch (error) {
+    logger?.warn("speech close failed", { error: error instanceof Error ? error.message : String(error) })
   }
   logger?.info("app stopped")
 }
@@ -444,6 +451,112 @@ function registerIpc() {
     }
   })
 
+  // ---------------- Speech ----------------
+
+  ipcMain.handle("speech:speak", async (_event, text) => {
+    if (typeof text !== "string") return { ok: false, code: "INVALID_TEXT", message: "Audio unavailable." }
+    if (!speechService) return { ok: false, code: "UNAVAILABLE", message: "Audio unavailable." }
+    return speechService.speak(text)
+  })
+
+  // ---------------- Learning ----------------
+
+  const buildLearningDictionary = async () => {
+    const added = await core.dictionaryLibrary.listAddedDictionaries(database)
+    return new core.dictionaryLibrary.DictionaryLibrary({ primaryPath: activeDictionaryPath, added, logger })
+  }
+
+  ipcMain.handle("learning:state", async () => {
+    try {
+      return { ok: true, state: await core.learning.getLearningState(database) }
+    } catch (error) {
+      logger.error("learning state failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "LEARNING_ERROR", message: "Could not load Learning. Try again." }
+    }
+  })
+
+  ipcMain.handle("learning:generate", async () => {
+    if (learningGenerateInFlight) {
+      return { ok: false, code: "IN_PROGRESS", message: "Building today's cards…" }
+    }
+    learningGenerateInFlight = true
+    try {
+      const dictionary = await buildLearningDictionary()
+      const result = await core.learning.generateDailyCards(database, dictionary, (prompt) =>
+        core.aiRuntime.generateWithDefaultModel(
+          { database, secretStore, sessionId: providerSessionId, logger },
+          prompt,
+        ),
+      )
+      logger.info("learning deck ready", {
+        added: result.added,
+        alreadyGenerated: result.alreadyGenerated,
+        totalCards: result.state.cards.length,
+      })
+      return { ok: true, state: result.state, added: result.added, alreadyGenerated: result.alreadyGenerated }
+    } catch (error) {
+      const payload = core.learning.learningErrorPayload(error)
+      logger.warn("learning generation failed", { code: payload.code })
+      return payload
+    } finally {
+      learningGenerateInFlight = false
+    }
+  })
+
+  ipcMain.handle("learning:review", async (_event, input) => {
+    try {
+      const state = await core.learning.recordLearningReview(database, input && typeof input === "object" ? input : {})
+      logger.info("learning review", {
+        cardId: typeof input?.cardId === "string" ? input.cardId : null,
+        skill: input?.skill,
+        mode: input?.mode,
+        rating: input?.rating,
+        correct: input?.correct,
+      })
+      return { ok: true, state }
+    } catch (error) {
+      const payload = core.learning.learningErrorPayload(error)
+      logger.warn("learning review failed", { code: payload.code })
+      return payload
+    }
+  })
+
+  ipcMain.handle("learning:too-easy", async (_event, cardId) => {
+    try {
+      const state = await core.learning.markCardTooEasy(database, cardId)
+      logger.info("learning card marked too easy", { cardId: typeof cardId === "string" ? cardId : null })
+      return { ok: true, state }
+    } catch (error) {
+      const payload = core.learning.learningErrorPayload(error)
+      logger.warn("learning too-easy failed", { code: payload.code })
+      return payload
+    }
+  })
+
+  ipcMain.handle("learning:mark-mastered", async (_event, id) => {
+    try {
+      const state = await core.learning.markMistakeMastered(database, id)
+      logger.info("learning mistake mastered", { id: typeof id === "string" ? id : null })
+      return { ok: true, state }
+    } catch (error) {
+      const payload = core.learning.learningErrorPayload(error)
+      logger.warn("learning mark mastered failed", { code: payload.code })
+      return payload
+    }
+  })
+
+  ipcMain.handle("learning:clear-mistakes", async () => {
+    try {
+      const state = await core.learning.clearLearningMistakes(database)
+      logger.info("learning mistakes cleared")
+      return { ok: true, state }
+    } catch (error) {
+      const payload = core.learning.learningErrorPayload(error)
+      logger.warn("learning clear mistakes failed", { code: payload.code })
+      return payload
+    }
+  })
+
   // ---------------- Dictionary ----------------
 
   ipcMain.handle("dictionary:get", async () => dictionaryReport())
@@ -842,6 +955,8 @@ async function boot() {
     loadCore("port-check.ts"),
     loadCore("ai-runtime.ts"),
     loadCore("system-proxy.ts"),
+    loadCore("learning.ts"),
+    loadCore("speech.ts"),
   ])
   const [
     pathsModule,
@@ -860,6 +975,8 @@ async function boot() {
     portCheckModule,
     aiRuntimeModule,
     systemProxyModule,
+    learningModule,
+    speechModule,
   ] = modules
 
   paths = pathsModule.ensureAppPaths()
@@ -875,6 +992,9 @@ async function boot() {
     decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted, "base64")),
   })
   if (!secretStore.isAvailable()) logger.warn("OS secure storage is not available; API keys cannot be saved")
+
+  speechService = new speechModule.SpeechService({ logger })
+  speechService.warm()
 
   systemProxy = new systemProxyModule.SystemProxyService(new systemProxyModule.WindowsProxyBackend(), {
     backup: backupProxyOverride,
@@ -953,6 +1073,7 @@ async function boot() {
     aiAdapter: aiAdapterModule,
     aiRuntime: aiRuntimeModule,
     bridgeRuntime: bridgeModule,
+    learning: learningModule,
   }
 
   registerIpc()

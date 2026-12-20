@@ -2,11 +2,11 @@
 
 Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
 
-**当前版本：v0.20.1** · [MIT License](LICENSE)
+**当前版本：v0.21.0** · [MIT License](LICENSE)
 
 > 旧版 OpenCode 插件 `v0.11.1` 已冻结并保留在 `packages/plugin`（与 tag `v0.11.1`），新的独立桌面软件在 `apps/desktop`。
 
-## 当前进度（v0.20.1）
+## 当前进度（v0.21.0）
 
 - **M0**：Electron 运行时、本地词典 SQLite、扩展协议兼容、OpenCode Go 真实 API 与两种接口格式验证。
 - **M1**：独立软件骨架、本地 SQLite 数据与串行写入、日志脱敏、本地桥接与 Pairing 基础状态、旧版历史/Goal/Token 导入与核对。
@@ -16,7 +16,8 @@ Windows 独立桌面软件：用 **B2 · Quiet Folio（静页本）** 纸页风�
 - **代理与本机直连**：Pairing 页检测 Windows 系统代理绕过名单，支持只在备份后追加 `127.0.0.1` / `localhost`，并提供扩展连接失败时的代理排查提示。
 - **M5**：Pairing 完善：扩展心跳（版本与最近活动）、Token 显示/隐藏/复制/重新生成（确认弹窗与旧 Token 立即失效）、错误 Token 反馈、排错步骤与端口切换提示。
 - **界面清理与本地词典**：全项目滚动条滚动时出现、静止后隐藏；取消自述性说明与样板文案；网络代理卡片精简；侧栏只留版本号与设置；Dictionary 支持添加 MDX / SQLite 词典（选择文件或扫描文件夹批量添加），新增词典参与本地查询，底部卡片只保留修改默认路径。
-- 已记入后续计划：History 全选/多选删除与右键制作单词卡片、Dictionary 选中/右键删除与设置主词典、Learning 每日卡、打包发布。
+- **M6 Learning**：全英文 `Cards / Practice / Mistakes` 学习模块；AI 每日选词最多 10 张新卡（短语少量精选、同一天缓存、空 History 不调用 AI），卡片使用本地词典真实音标/释义/例句/来源；FSRS 风格调度（认词与拼写分开）；卡片 3D 翻面与四档评分、Again/Hard 当轮重排、Too easy/Skip、右侧 Today 进度卡；Practice 先做全部选择题（英→中四选一）再做全部拼写题（中→英），错题优先重做留在各自阶段、右侧进度卡遮罩拼写答案，每日基础题上限 100（选择 50 + 拼写 50）；错题本支持单条 Mark mastered 与 Clear all 确认清空；支持本机 Windows 语音朗读与英文空态/错误重试。
+- 已记入后续计划：History 全选/多选删除与右键制作单词卡片、Dictionary 选中/右键删除与设置主词典、M7 打包发布。
 
 ## 目录结构
 
@@ -70,4 +71,4 @@ cd apps\desktop
 npm test
 ```
 
-覆盖：本地 SQLite 建表/WAL/串行写入、旧数据导入备份与核对/拒重复、History 查询/搜索/筛选、旧 store 聚合与 2000 条上限、损坏数据降级、日志脱敏、桥接翻译与数据库备份、桥接写入通知。
+覆盖：本地 SQLite 建表/WAL/串行写入、旧数据导入备份与核对/拒重复、History 查询/搜索/筛选、旧 store 聚合与 2000 条上限、损坏数据降级、日志脱敏、桥接翻译与数据库备份、桥接写入通知、Goal/词典/模型设置/扩展 AI 运行时/Pairing/代理、Learning FSRS 调度与每日选词、Practice 排题与上限、错题本与重启持久化。

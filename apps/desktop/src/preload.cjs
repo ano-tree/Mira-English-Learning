@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld("englishLearning", {
     if (typeof callback !== "function") return
     ipcRenderer.on("history:changed", (_event, payload) => callback(payload || {}))
   },
+  speak: (text) => ipcRenderer.invoke("speech:speak", text),
+  learningState: () => ipcRenderer.invoke("learning:state"),
+  learningGenerate: () => ipcRenderer.invoke("learning:generate"),
+  learningReview: (input) => ipcRenderer.invoke("learning:review", input),
+  learningTooEasy: (cardId) => ipcRenderer.invoke("learning:too-easy", cardId),
+  learningMarkMastered: (id) => ipcRenderer.invoke("learning:mark-mastered", id),
+  learningClearMistakes: () => ipcRenderer.invoke("learning:clear-mistakes"),
   goalGet: () => ipcRenderer.invoke("goal:get"),
   goalSave: (goal) => ipcRenderer.invoke("goal:save", goal),
   dictionaryGet: () => ipcRenderer.invoke("dictionary:get"),

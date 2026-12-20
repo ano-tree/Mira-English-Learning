@@ -58,6 +58,38 @@ const state = {
     draftNewModel: { modelId: "", tags: "" },
     editDraft: { modelId: "", tags: "" },
   },
+  learning: {
+    loaded: false,
+    loading: false,
+    generating: false,
+    tab: "cards",
+    snapshot: null,
+    emptyReason: "",
+    error: "",
+    errorCode: "",
+    fetchSeq: 0,
+    cardQueue: [],
+    cardTotal: 0,
+    cardReviewed: new Set(),
+    cardSessionReady: false,
+    sessionDay: "",
+    cardAskedAt: 0,
+    flipped: false,
+    cardBusy: false,
+    practiceQueue: [],
+    practiceBuilt: false,
+    practicePos: 0,
+    practiceAnswer: null,
+    practiceTotal: 0,
+    practiceDone: 0,
+    practiceCorrect: 0,
+    practiceAskedAt: 0,
+    practiceBusy: false,
+    spellingValue: "",
+    mistakeBusy: false,
+    speakingButton: null,
+    speakTimer: null,
+  },
 }
 
 const $ = (selector, root = document) => root.querySelector(selector)
@@ -906,14 +938,16 @@ async function runLegacyImport(origin) {
 
 /* ---------------- M3: confirm modal ---------------- */
 
-function confirmAction({ title, message, confirmLabel = "确认", danger = false }) {
+function confirmAction({ title, message, confirmLabel = "确认", danger = false, cancelLabel = "取消" }) {
   const backdrop = $("#confirm-backdrop")
   if (!backdrop) return Promise.resolve(false)
   $("#confirm-title").textContent = title
   $("#confirm-message").textContent = message
   const ok = $("#confirm-ok")
+  const cancel = $("#confirm-cancel")
   ok.textContent = confirmLabel
   ok.classList.toggle("is-danger", Boolean(danger))
+  if (cancel) cancel.textContent = cancelLabel
   backdrop.hidden = false
   ok.focus()
   return new Promise((resolve) => {
@@ -2012,6 +2046,7 @@ function showPage(page) {
   }
   if (page === "goal") loadGoal(false)
   if (page === "dictionary") loadDictionary(false)
+  if (page === "learning") openLearning()
   if (page === "pairing") refreshPairing()
   if (page === "settings") {
     refreshLegacyDetect()
@@ -2395,6 +2430,1330 @@ function initAutoHideScrollbars() {
   )
 }
 
+/* ---------------- M6: Learning (Cards / Practice / Mistakes) ---------------- */
+
+const LN_NO_HISTORY_MESSAGE =
+  "No cards today — too busy for English lately? Look up a few words while reading, then come back."
+const LN_SPEAKER_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.2l4.3 3.5V6L7.2 9.5z"/><path d="M15 9a4.2 4.2 0 0 1 0 6"/><path d="M17.8 6.6a7.6 7.6 0 0 1 0 10.8"/></svg>'
+const LN_RATINGS = [
+  { key: "again", label: "Again", hint: "Forgot", className: "again" },
+  { key: "hard", label: "Hard", hint: "Struggled", className: "hard" },
+  { key: "good", label: "Good", hint: "Remembered", className: "good" },
+  { key: "easy", label: "Easy", hint: "Easy", className: "easy" },
+]
+
+function lnCardById(id) {
+  return state.learning.snapshot?.cards?.find((card) => card.id === id) || null
+}
+
+function lnCurrentCardEntry() {
+  return state.learning.cardQueue[0] || null
+}
+
+function lnCurrentQuestion() {
+  const ln = state.learning
+  return ln.practiceQueue[ln.practicePos] || null
+}
+
+function applyLearningSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return
+  const ln = state.learning
+  if (ln.sessionDay && snapshot.today && snapshot.today !== ln.sessionDay) {
+    ln.cardSessionReady = false
+    ln.cardQueue = []
+    ln.cardTotal = 0
+    ln.cardReviewed = new Set()
+    ln.practiceBuilt = false
+    ln.practiceQueue = []
+    ln.practicePos = 0
+    ln.practiceAnswer = null
+    ln.practiceDone = 0
+    ln.practiceCorrect = 0
+    ln.spellingValue = ""
+    ln.flipped = false
+    ln.emptyReason = ""
+    ln.error = ""
+    ln.errorCode = ""
+  }
+  ln.sessionDay = snapshot.today || ln.sessionDay
+  ln.snapshot = snapshot
+  ln.loaded = true
+}
+
+function lnSkillDue(skill, nowMs) {
+  if (!skill || skill.state === "mastered") return false
+  if (skill.state === "new") return true
+  const due = Date.parse(skill.dueAt)
+  return Number.isNaN(due) ? true : due <= nowMs
+}
+
+function lnDueCards(snapshot) {
+  if (!snapshot) return []
+  const nowMs = Date.parse(snapshot.now) || Date.now()
+  const dailyCap = snapshot.limits?.dailyCap ?? 50
+  const remaining = Math.max(0, dailyCap - (Number(snapshot.reviewedToday) || 0))
+  const due = (snapshot.cards || []).filter((card) => lnSkillDue(card.skills?.recognition, nowMs))
+  due.sort((a, b) => {
+    const sa = a.skills?.recognition
+    const sb = b.skills?.recognition
+    const aNew = sa?.state === "new" ? 1 : 0
+    const bNew = sb?.state === "new" ? 1 : 0
+    if (aNew !== bNew) return aNew - bNew
+    if (!aNew) {
+      const dueDiff = (Date.parse(sa?.dueAt) || 0) - (Date.parse(sb?.dueAt) || 0)
+      if (dueDiff) return dueDiff
+    }
+    const weightDiff = Number(sb?.wrongWeight || 0) - Number(sa?.wrongWeight || 0)
+    if (weightDiff) return weightDiff
+    return String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+  })
+  return due.slice(0, remaining)
+}
+
+function buildCardSession() {
+  const ln = state.learning
+  ln.cardQueue = lnDueCards(ln.snapshot).map((card) => ({ cardId: card.id, relearn: false }))
+  ln.cardTotal = ln.cardQueue.length
+  ln.cardReviewed = new Set()
+  ln.cardSessionReady = true
+  ln.flipped = false
+  ln.cardBusy = false
+  ln.cardAskedAt = Date.now()
+}
+
+function lnAppendNewDueCards() {
+  const ln = state.learning
+  const inQueue = new Set(ln.cardQueue.map((entry) => entry.cardId))
+  const reviewed = ln.cardReviewed
+  let added = 0
+  for (const card of lnDueCards(ln.snapshot)) {
+    if (inQueue.has(card.id) || reviewed.has(card.id)) continue
+    ln.cardQueue.push({ cardId: card.id, relearn: false })
+    ln.cardTotal += 1
+    inQueue.add(card.id)
+    added += 1
+  }
+  return added
+}
+
+function lnMeaning(card) {
+  const sense = card.senses?.find((item) => item && Array.isArray(item.definitions) && item.definitions.some(Boolean))
+  if (!sense) return card.word
+  const defs = sense.definitions.filter(Boolean).slice(0, 2).join("；")
+  return `${sense.partOfSpeech ? `${sense.partOfSpeech} ` : ""}${defs}`.trim() || card.word
+}
+
+function lnSpellClue(card) {
+  const sense = card.senses?.find((item) => item && Array.isArray(item.definitions) && item.definitions.some(Boolean))
+  if (sense) {
+    return {
+      pos: sense.partOfSpeech || "",
+      defs: sense.definitions.filter(Boolean).slice(0, 2),
+    }
+  }
+  const example = card.examples?.find((item) => item && (item.zh || item.en))
+  if (example?.zh) return { pos: "", defs: [example.zh] }
+  return { pos: "", defs: ["Spell the word"] }
+}
+
+function lnBuildChoiceOptions(card, cards) {
+  const correctText = lnMeaning(card)
+  const pool = []
+  const push = (text) => {
+    const value = String(text || "").trim()
+    if (!value || value === correctText || pool.includes(value)) return
+    pool.push(value)
+  }
+  for (const other of cards) {
+    if (!other || other.id === card.id) continue
+    push(lnMeaning(other))
+  }
+  if (pool.length < 3) {
+    for (const other of cards) {
+      if (!other || other.id === card.id) continue
+      for (const sense of other.senses || []) {
+        for (const def of sense?.definitions || []) {
+          push(`${sense.partOfSpeech ? `${sense.partOfSpeech} ` : ""}${def}`)
+        }
+      }
+    }
+  }
+  if (pool.length < 3) {
+    for (const sense of card.senses || []) {
+      const defs = (sense?.definitions || []).filter(Boolean)
+      for (let i = 1; i < defs.length; i += 1) {
+        push(`${sense.partOfSpeech ? `${sense.partOfSpeech} ` : ""}${defs[i]}`)
+      }
+    }
+  }
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  const options = [correctText, ...pool.slice(0, 3)]
+  for (let i = options.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[options[i], options[j]] = [options[j], options[i]]
+  }
+  return { options, correctIndex: options.indexOf(correctText) }
+}
+
+function lnFallbackPracticePlan(snapshot) {
+  const cards = snapshot.cards || []
+  const nowMs = Date.parse(snapshot.now) || Date.now()
+  const activeRecognition = (card) => Boolean(card.skills?.recognition && card.skills.recognition.state !== "mastered")
+  const activeSpelling = (card) => Boolean(card.skills?.spelling && card.skills.spelling.state !== "mastered")
+  const pool = cards
+    .filter((card) => {
+      if (!activeRecognition(card) && !activeSpelling(card)) return false
+      if (card.day === snapshot.today) return true
+      const active = [card.skills?.recognition, card.skills?.spelling].filter((skill) => skill && skill.state !== "mastered")
+      return active.some((skill) => lnSkillDue(skill, nowMs) || Number(skill.wrongWeight || 0) > 0)
+    })
+    .sort((a, b) => {
+      const weight = (card) => Math.max(Number(card.skills?.recognition?.wrongWeight || 0), Number(card.skills?.spelling?.wrongWeight || 0))
+      const weightDiff = weight(b) - weight(a)
+      if (weightDiff) return weightDiff
+      const due = (card) =>
+        Math.min(
+          ...[card.skills?.recognition, card.skills?.spelling]
+            .filter((skill) => skill && skill.state !== "mastered")
+            .map((skill) => (skill.state === "new" ? 0 : Date.parse(skill.dueAt) || 0)),
+        )
+      const dueDiff = due(a) - due(b)
+      if (dueDiff) return dueDiff
+      return String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+    })
+  const choiceCap = snapshot.limits?.practiceChoiceCap ?? 50
+  const spellingCap = snapshot.limits?.practiceSpellingCap ?? 50
+  return {
+    choiceCardIds: pool.filter(activeRecognition).slice(0, choiceCap).map((card) => card.id),
+    spellingCardIds: pool.filter(activeSpelling).slice(0, spellingCap).map((card) => card.id),
+  }
+}
+
+function buildPracticeSession() {
+  const ln = state.learning
+  ln.practiceQueue = []
+  ln.practicePos = 0
+  ln.practiceAnswer = null
+  ln.practiceTotal = 0
+  ln.practiceDone = 0
+  ln.practiceCorrect = 0
+  ln.practiceBusy = false
+  ln.practiceBuilt = true
+  ln.spellingValue = ""
+  ln.practiceAskedAt = Date.now()
+  const snapshot = ln.snapshot
+  if (!snapshot) return
+  const cards = snapshot.cards || []
+  const plan =
+    snapshot.practicePlan && Array.isArray(snapshot.practicePlan.choiceCardIds) && Array.isArray(snapshot.practicePlan.spellingCardIds)
+      ? snapshot.practicePlan
+      : lnFallbackPracticePlan(snapshot)
+  // Phase 1: every choice question first.
+  for (const cardId of plan.choiceCardIds) {
+    const card = lnCardById(cardId)
+    if (!card) continue
+    const recognition = card.skills?.recognition
+    if (!recognition || recognition.state === "mastered") continue
+    const built = lnBuildChoiceOptions(card, cards)
+    ln.practiceQueue.push({
+      qid: `q-${card.id}-recognition`,
+      cardId: card.id,
+      phase: "choice",
+      skill: "recognition",
+      kind: "choice",
+      priority: false,
+      options: built.options,
+      correctIndex: built.correctIndex,
+      correctText: built.options[built.correctIndex],
+      weight: Number(recognition.wrongWeight || 0),
+    })
+  }
+  // Phase 2: every spelling question after all choice questions.
+  for (const cardId of plan.spellingCardIds) {
+    const card = lnCardById(cardId)
+    if (!card) continue
+    const spelling = card.skills?.spelling
+    if (!spelling || spelling.state === "mastered") continue
+    ln.practiceQueue.push({
+      qid: `q-${card.id}-spelling`,
+      cardId: card.id,
+      phase: "spelling",
+      skill: "spelling",
+      kind: "spelling",
+      priority: false,
+      answer: card.word,
+      weight: Number(spelling.wrongWeight || 0),
+    })
+  }
+  ln.practiceTotal = ln.practiceQueue.length
+}
+
+function lnInsertPracticeRetry(question) {
+  const ln = state.learning
+  const retry = { ...question, priority: true, qid: `${question.qid}-retry` }
+  let phaseEnd = ln.practiceQueue.length
+  for (let i = ln.practicePos + 1; i < ln.practiceQueue.length; i += 1) {
+    if (ln.practiceQueue[i].kind !== question.kind) {
+      phaseEnd = i
+      break
+    }
+  }
+  const insertAt = Math.min(phaseEnd, ln.practicePos + 3)
+  ln.practiceQueue.splice(insertAt, 0, retry)
+}
+
+function lnEmptyHtml({ glyph = "Aa", title, text = "", actions = "" }) {
+  return `
+    <div class="el-ln-empty">
+      <span class="empty-glyph">${escapeHtml(glyph)}</span>
+      <h3>${escapeHtml(title)}</h3>
+      ${text ? `<p>${escapeHtml(text)}</p>` : ""}
+      ${actions ? `<div class="end-actions">${actions}</div>` : ""}
+    </div>
+  `
+}
+
+function lnSpeakButtonHtml(word) {
+  return `<button class="v2-speak-btn" type="button" data-ln-action="speak" data-word="${escapeHtml(word)}" aria-label="Play pronunciation" title="Play pronunciation">${LN_SPEAKER_ICON}</button>`
+}
+
+function lnIpaHtml(card) {
+  const parts = []
+  if (card.ipaUk) parts.push(`<span>UK ${escapeHtml(card.ipaUk)}</span>`)
+  if (card.ipaUs) parts.push(`<span>US ${escapeHtml(card.ipaUs)}</span>`)
+  return parts.length ? `<div class="v2-ipa">${parts.join("<i>·</i>")}</div>` : ""
+}
+
+function lnCardFrontHtml(card) {
+  const type = card.type === "phrase" ? "phrase" : "word"
+  const ipa = lnIpaHtml(card)
+  return `
+    <div class="flip-face flip-front">
+      <div class="v2-card-top"><span class="pill primary">${escapeHtml(type)}</span></div>
+      <div class="v2-card-center">
+        <h2 class="v2-word${type === "phrase" ? " is-phrase" : ""}">${escapeHtml(card.word)}</h2>
+        <div class="v2-ipa-row">
+          ${ipa}
+          ${lnSpeakButtonHtml(card.word)}
+        </div>
+      </div>
+      <div class="v2-card-bottom"><span class="v2-flip-mark">—— Click to flip</span></div>
+    </div>
+  `
+}
+
+function lnCardBackHtml(card) {
+  const type = card.type === "phrase" ? "phrase" : "word"
+  const senses = (card.senses || []).filter(
+    (sense) => sense && Array.isArray(sense.definitions) && sense.definitions.some((def) => String(def || "").trim()),
+  )
+  const sensesHtml = senses.length
+    ? `<div class="v2-senses">${senses
+        .map(
+          (sense) =>
+            `<div class="v2-sense"><span class="v2-pos">${escapeHtml(sense.partOfSpeech || "")}</span><div>${sense.definitions
+              .filter(Boolean)
+              .map((definition) => `<p>${escapeHtml(definition)}</p>`)
+              .join("")}</div></div>`,
+        )
+        .join("")}</div>`
+    : ""
+  const examples = (card.examples || []).filter((example) => example && example.en).slice(0, 2)
+  const examplesHtml = examples
+    .map(
+      (example) =>
+        `<div class="v2-example"><p class="en">${escapeHtml(example.en)}</p>${example.zh ? `<p class="zh">${escapeHtml(example.zh)}</p>` : ""}</div>`,
+    )
+    .join("")
+  const sourceHtml = card.sourceLabel ? `<div class="v2-source">${escapeHtml(card.sourceLabel)}</div>` : ""
+  return `
+    <div class="flip-face flip-back">
+      <div class="v2-card-top"><span class="pill primary">${escapeHtml(type)}</span></div>
+      <div class="v2-back-body">
+        <div class="v2-back-head">
+          <h2 class="v2-word-back">${escapeHtml(card.word)}</h2>
+          ${lnSpeakButtonHtml(card.word)}
+        </div>
+        ${sensesHtml}
+        ${examplesHtml}
+        ${sourceHtml}
+      </div>
+    </div>
+  `
+}
+
+function lnRenderCards() {
+  const ln = state.learning
+  const entry = lnCurrentCardEntry()
+  if (!entry) {
+    if (ln.cardTotal === 0) {
+      return `
+        <div class="session-end">
+          <span class="end-glyph">✓</span>
+          <h2>All caught up</h2>
+          <div class="end-actions">
+            <button class="btn primary" type="button" data-ln-action="go-practice">Open Practice</button>
+            ${ln.snapshot?.mistakes?.length ? '<button class="btn ghost" type="button" data-ln-action="go-mistakes">Open Mistakes</button>' : ""}
+          </div>
+        </div>
+      `
+    }
+    return `
+      <div class="session-end">
+        <span class="end-glyph">✓</span>
+        <h2>Cards done</h2>
+        <div class="end-actions">
+          <button class="btn primary" type="button" data-ln-action="go-practice">Open Practice</button>
+          <button class="btn ghost" type="button" data-ln-action="go-mistakes">Open Mistakes</button>
+        </div>
+      </div>
+    `
+  }
+  const card = lnCardById(entry.cardId)
+  if (!card) {
+    return lnEmptyHtml({ glyph: "Aa", title: "All caught up" })
+  }
+  const disabled = ln.cardBusy ? " disabled" : ""
+  const flipped = Boolean(ln.flipped)
+  const ratingButtons = LN_RATINGS.map(
+    (rating) => `
+      <button class="rate-card ${rating.className}" type="button" data-ln-action="rate" data-rating="${rating.key}"${disabled}>
+        <span class="rate-top"><b>${rating.label}</b><em>${rating.key === "again" ? "1" : rating.key === "hard" ? "2" : rating.key === "good" ? "3" : "4"}</em></span>
+        <small>${rating.hint}</small>
+      </button>
+    `,
+  ).join("")
+  return `
+    <article class="flip-card${flipped ? " is-flipped" : ""}" data-ln-action="flip" tabindex="0" role="button" aria-label="${flipped ? "Flip back to the front" : "Flip to reveal the meaning"}">
+      <div class="flip-inner">
+        ${lnCardFrontHtml(card)}
+        ${lnCardBackHtml(card)}
+      </div>
+    </article>
+    <div class="v2-rating-wrap">
+      <div class="v2-ratings" role="group" aria-label="Rate your recall">${ratingButtons}</div>
+      <div class="v2-minor-actions">
+        <button type="button" data-ln-action="too-easy"${disabled}>Too easy</button><span>·</span><button type="button" data-ln-action="skip"${disabled}>Skip</button>
+      </div>
+    </div>
+  `
+}
+
+function lnSpellBoxesHtml(question) {
+  const ln = state.learning
+  const answer = String(question.answer || "")
+  const value = String(ln.spellingValue || "")
+  const judged = Boolean(ln.practiceAnswer)
+  let html = ""
+  for (let i = 0; i < answer.length; i += 1) {
+    const expected = answer[i]
+    const char = value[i] || ""
+    let cls = "spell-box"
+    if (char) cls += char.toLowerCase() === expected.toLowerCase() ? " is-correct" : " is-wrong"
+    else if (!judged && i === value.length) cls += " is-current"
+    html += `<span class="${cls}">${escapeHtml(char)}</span>`
+  }
+  return html
+}
+
+function lnPracticeFeedback(question, answer) {
+  const correctAnswer = question.kind === "choice" ? question.options[question.correctIndex] : question.answer
+  const nextBtn = '<div class="next-row"><button class="btn primary" type="button" data-ln-action="next-question">Next question</button></div>'
+  if (answer.correct) {
+    return `
+      <div class="feedback is-correct">
+        <b>Correct</b>
+        ${question.priority ? '<span class="feedback-detail">Priority retry cleared.</span>' : ""}
+      </div>
+      ${nextBtn}
+    `
+  }
+  return `
+    <div class="feedback is-wrong">
+      <b>Not quite</b>
+      <span class="feedback-detail">${answer.reveal ? "Answer shown. " : ""}Correct answer: ${escapeHtml(correctAnswer)} · Added to Mistakes</span>
+    </div>
+    ${nextBtn}
+  `
+}
+
+function lnRenderPractice() {
+  const ln = state.learning
+  const question = lnCurrentQuestion()
+  if (!question) {
+    if (ln.practiceQueue.length === 0) {
+      const snapshot = ln.snapshot
+      let title = "No questions yet"
+      let text = ""
+      if (!snapshot?.cards?.length) {
+        title = "No cards to practice"
+      } else {
+        title = "No questions due"
+      }
+      return lnEmptyHtml({
+        glyph: "Aa",
+        title,
+        text,
+        actions: '<button class="btn ghost" type="button" data-ln-action="go-cards">Back to Cards</button>',
+      })
+    }
+    return `
+      <div class="session-end">
+        <span class="end-glyph">✓</span>
+        <h2>Practice complete</h2>
+        <p class="v2-end-score">${ln.practiceCorrect} / ${ln.practiceDone} correct</p>
+        <div class="end-actions">
+          <button class="btn primary" type="button" data-ln-action="go-cards">Back to Cards</button>
+          <button class="btn ghost" type="button" data-ln-action="go-mistakes">Open Mistakes</button>
+          <button class="btn ghost" type="button" data-ln-action="restart-practice">Practice again</button>
+        </div>
+      </div>
+    `
+  }
+  const card = lnCardById(question.cardId)
+  if (!card) {
+    return lnEmptyHtml({ glyph: "Aa", title: "No questions due" })
+  }
+  const answer = ln.practiceAnswer
+  const answered = Boolean(answer)
+  const kindLabel = question.kind === "choice" ? "Choice" : "Spelling"
+  const meta = `
+    <div class="question-meta">
+      <span><b>${kindLabel}${question.priority ? " · Priority retry" : ""}</b></span>
+    </div>
+  `
+  if (question.kind === "choice") {
+    const optionsHtml = question.options
+      .map((option, index) => {
+        let cls = "choice-btn"
+        if (answered) {
+          if (index === question.correctIndex) cls += " is-correct"
+          else if (index === answer.selected) cls += " is-wrong"
+          else cls += " is-muted"
+        }
+        return `<button class="${cls}" type="button" data-ln-action="choose" data-option="${index}"${answered ? " disabled" : ""}>
+          <span class="choice-key">${index + 1}</span><span>${escapeHtml(option)}</span>
+        </button>`
+      })
+      .join("")
+    const ipa = card.ipaUk || card.ipaUs || ""
+    return `
+      <article class="practice-card">
+        ${meta}
+        <h2 class="question-prompt">Choose the closest meaning</h2>
+        <div class="question-word">
+          <strong>${escapeHtml(card.word)}</strong>
+          ${ipa ? `<span>${escapeHtml(ipa)}</span>` : ""}
+          ${lnSpeakButtonHtml(card.word)}
+        </div>
+        <div class="choice-grid">${optionsHtml}</div>
+        ${answered ? lnPracticeFeedback(question, answer) : ""}
+      </article>
+    `
+  }
+  const clue = lnSpellClue(card)
+  return `
+    <article class="practice-card">
+      ${meta}
+      <h2 class="question-prompt">Write the English word</h2>
+      <div class="spelling-prompt">
+        ${clue.pos ? `<span class="v2-pos">${escapeHtml(clue.pos)}</span>` : ""}
+        ${clue.defs.map((definition) => `<p>${escapeHtml(definition)}</p>`).join("")}
+      </div>
+      <div class="spelling-area" id="spelling-area" role="group" aria-label="Type the English word">
+        ${lnSpellBoxesHtml(question)}
+        <input class="spell-real-input" id="spell-input" type="text" value="${escapeHtml(ln.spellingValue)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Spell the word"${answered ? " disabled" : ""} />
+      </div>
+      ${
+        answered
+          ? lnPracticeFeedback(question, answer)
+          : `<div class="spelling-actions">
+              <button class="btn subtle" type="button" data-ln-action="spell-hint">Hint</button>
+              <button class="btn subtle" type="button" data-ln-action="spell-reveal">Show answer</button>
+              <span class="spelling-hint">${String(question.answer || "").length} letters</span>
+            </div>`
+      }
+    </article>
+  `
+}
+
+function lnRenderMistakes() {
+  const ln = state.learning
+  const mistakes = ln.snapshot?.mistakes || []
+  const head = (withClear) => `
+    <div class="mistakes-head">
+      <h2>Mistakes <span class="el-ln-count is-warn">${mistakes.length}</span></h2>
+      ${withClear ? '<button class="btn subtle" type="button" data-ln-action="clear-mistakes">Clear all</button>' : ""}
+    </div>
+  `
+  if (mistakes.length === 0) {
+    return `
+      ${head(false)}
+      <div class="el-ln-empty">
+        <span class="empty-glyph">✓</span>
+        <h3>No mistakes</h3>
+        <div class="end-actions"><button class="btn primary" type="button" data-ln-action="go-practice">Open Practice</button></div>
+      </div>
+    `
+  }
+  const now = Date.now()
+  const cards = mistakes
+    .map((item) => {
+      const stamp = Date.parse(item.updatedAt || item.createdAt || "")
+      const fresh = !Number.isNaN(stamp) && now - stamp >= 0 && now - stamp < 120000
+      const when = fresh ? "Just now" : formatTime(item.updatedAt || item.createdAt)
+      const multiplier = Number((1 + Math.max(0, Number(item.weight) || 0)).toFixed(2))
+      return `
+        <article class="mistake-card${fresh ? " is-new" : ""}">
+          <div class="mistake-word">
+            <strong>${escapeHtml(item.word)}</strong>
+            <small>${escapeHtml(item.kind)} · ${escapeHtml(when)}</small>
+          </div>
+          <div class="mistake-answer is-wrong"><span>Your answer</span><b>${escapeHtml(item.yourAnswer)}</b></div>
+          <div class="mistake-answer is-right"><span>Correct answer</span><b>${escapeHtml(item.correctAnswer)}</b></div>
+          <div class="mistake-side">
+            <span class="pill danger">Priority ×${multiplier}</span>
+            <button class="btn subtle" type="button" data-ln-action="mark-mastered" data-mistake-id="${escapeHtml(item.id)}">Mark mastered</button>
+          </div>
+        </article>
+      `
+    })
+    .join("")
+  return `${head(true)}<div class="mistake-list">${cards}</div>`
+}
+
+function renderLearningTabs() {
+  const tabs = $("#learning-tabs")
+  if (!tabs) return
+  const ln = state.learning
+  const cardCount = ln.cardSessionReady ? ln.cardQueue.length : 0
+  const practiceCount = ln.practiceBuilt ? Math.max(0, ln.practiceQueue.length - ln.practicePos) : 0
+  const mistakeCount = ln.snapshot?.mistakes?.length || 0
+  const tabButton = (id, label, count, warn) => `
+    <button class="el-ln-tab${ln.tab === id ? " is-active" : ""}" type="button" role="tab" aria-selected="${ln.tab === id}" data-ln-action="tab" data-tab="${id}">
+      ${label}<span class="el-ln-count${warn ? " is-warn" : ""}">${count}</span>
+    </button>
+  `
+  tabs.innerHTML =
+    tabButton("cards", "Cards", cardCount, false) +
+    tabButton("practice", "Practice", practiceCount, false) +
+    tabButton("mistakes", "Mistakes", mistakeCount, mistakeCount > 0)
+}
+
+function renderLearningView() {
+  const view = $("#learning-view")
+  if (!view) return
+  const ln = state.learning
+  if ((!ln.snapshot && ln.loading) || (ln.generating && !ln.snapshot?.cards?.length)) {
+    view.innerHTML = lnEmptyHtml({ glyph: "…", title: "Building today's cards…" })
+    return
+  }
+  if (ln.error && !ln.snapshot?.cards?.length) {
+    view.innerHTML = lnEmptyHtml({
+      glyph: "!",
+      title: "Couldn't build today's cards",
+      text: ln.error,
+      actions: '<button class="btn primary" type="button" data-ln-action="retry-generate">Try again</button>',
+    })
+    return
+  }
+  if (!ln.snapshot) {
+    view.innerHTML = lnEmptyHtml({ glyph: "Aa", title: "Learning" })
+    return
+  }
+  if (!ln.snapshot.cards?.length) {
+    const title = ln.errorCode === "NO_NEW_WORDS" ? "No new cards today" : "No cards today"
+    const text = ln.emptyReason || (ln.generating ? "" : "No cards yet.")
+    const actions = `<button class="btn ghost" type="button" data-ln-action="open-history">Open History</button>`
+    view.innerHTML = lnEmptyHtml({ glyph: "Aa", title, text, actions })
+    return
+  }
+  if (ln.tab === "mistakes") {
+    view.innerHTML = lnRenderMistakes()
+    return
+  }
+  if (ln.tab === "practice") {
+    if (!ln.practiceBuilt) buildPracticeSession()
+    view.innerHTML = lnRenderPractice()
+    return
+  }
+  if (!ln.cardSessionReady) buildCardSession()
+  view.innerHTML = lnRenderCards()
+}
+
+function lnProgressVisible() {
+  const ln = state.learning
+  const snapshot = ln.snapshot
+  if (!snapshot) return false
+  if (ln.tab === "mistakes") return false
+  if (!snapshot.cards?.length) return false
+  if (ln.tab === "cards") return ln.cardSessionReady && (ln.cardTotal > 0 || ln.cardQueue.length > 0)
+  if (ln.tab === "practice") return ln.practiceBuilt
+  return false
+}
+
+function renderLearningProgress() {
+  const panel = $("#learning-progress")
+  const stage = $("#learning-stage")
+  if (!panel || !stage) return
+  const ln = state.learning
+  const visible = lnProgressVisible()
+  stage.classList.toggle("is-solo", !visible)
+  if (!visible) {
+    panel.innerHTML = ""
+    return
+  }
+  if (ln.tab === "cards") {
+    const total = ln.cardTotal
+    const reviewed = Math.min(total, ln.cardReviewed.size)
+    const pct = total ? Math.round((reviewed / total) * 100) : 0
+    const items = ln.cardQueue
+      .slice(0, 8)
+      .map((entry, index) => {
+        const card = lnCardById(entry.cardId)
+        if (!card) return ""
+        const tag = index === 0 ? '<span class="p-tag">now</span>' : entry.relearn ? '<span class="p-tag again">again</span>' : ""
+        return `
+          <li class="progress-item${index === 0 ? " is-current" : ""}">
+            <span class="p-num">${String(index + 1).padStart(2, "0")}</span>
+            <span class="p-word">${escapeHtml(card.word)}</span>
+            ${tag}
+          </li>
+        `
+      })
+      .join("")
+    panel.innerHTML = `
+      <section class="progress-card panel" aria-label="Today's card progress">
+        <div class="progress-head">
+          <h3>Today</h3>
+          <span class="pill">${total} ${total === 1 ? "card" : "cards"}</span>
+        </div>
+        ${items ? `<ol class="progress-queue">${items}</ol>` : ""}
+        <div class="progress-foot">
+          <div class="progress-head-line"><span>Reviewed today</span><b>${reviewed} / ${total}</b></div>
+          <div class="progress-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+        </div>
+      </section>
+    `
+    return
+  }
+  if (ln.tab === "practice") {
+    const total = ln.practiceQueue.length
+    const answered = ln.practiceDone
+    const pct = total ? Math.round((answered / total) * 100) : 0
+    const items = ln.practiceQueue
+      .slice(ln.practicePos, ln.practicePos + 8)
+      .map((question, index) => {
+        const card = lnCardById(question.cardId)
+        if (!card) return ""
+        // Never reveal an unanswered spelling answer in the side progress card.
+        const masked = question.kind === "spelling"
+        const wordLabel = masked ? "••••••" : card.word
+        const tag =
+          index === 0 ? '<span class="p-tag">now</span>' : question.priority ? '<span class="p-tag again">retry</span>' : ""
+        return `
+          <li class="progress-item${index === 0 ? " is-current" : ""}">
+            <span class="p-num">${String(ln.practicePos + index + 1).padStart(2, "0")}</span>
+            <span class="p-word${masked ? " is-masked" : ""}">${escapeHtml(wordLabel)}</span>
+            ${tag}
+          </li>
+        `
+      })
+      .join("")
+    panel.innerHTML = `
+      <section class="progress-card panel" aria-label="Today's practice progress">
+        <div class="progress-head">
+          <h3>Today</h3>
+          <span class="pill">${total} ${total === 1 ? "question" : "questions"}</span>
+        </div>
+        ${items ? `<ol class="progress-queue">${items}</ol>` : ""}
+        <div class="progress-foot">
+          <div class="progress-head-line"><span>Answered</span><b>${answered} / ${total}</b></div>
+          <div class="progress-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+        </div>
+      </section>
+    `
+  }
+}
+
+function renderLearning() {
+  renderLearningTabs()
+  renderLearningView()
+  renderLearningProgress()
+}
+
+async function lnEnsureDailyCards() {
+  const ln = state.learning
+  const snapshot = ln.snapshot
+  if (!snapshot || ln.generating) return
+  if (snapshot.deckGeneratedToday) {
+    ln.emptyReason = ""
+    return
+  }
+  if ((Number(snapshot.historyWordCount) || 0) === 0) {
+    if (!snapshot.cards?.length) {
+      ln.emptyReason = LN_NO_HISTORY_MESSAGE
+      ln.errorCode = "NO_HISTORY"
+    }
+    return
+  }
+  ln.generating = true
+  ln.error = ""
+  ln.errorCode = ""
+  renderLearning()
+  let res
+  try {
+    res = await api.learningGenerate()
+  } catch {
+    res = { ok: false, code: "GENERATE_FAILED", message: "Could not build today's cards. Try again." }
+  }
+  ln.generating = false
+  if (res?.ok && res.state) {
+    applyLearningSnapshot(res.state)
+    ln.emptyReason = ""
+    ln.error = ""
+    ln.errorCode = ""
+    if (!ln.cardSessionReady || ln.cardReviewed.size === 0) buildCardSession()
+    else lnAppendNewDueCards()
+    if (ln.practiceBuilt && ln.practiceDone === 0 && !ln.practiceAnswer && !ln.practiceBusy) {
+      ln.practiceBuilt = false
+      ln.practiceQueue = []
+      ln.practicePos = 0
+    }
+    return
+  }
+  const code = res?.code || "GENERATE_FAILED"
+  const hasCards = Boolean(snapshot.cards?.length)
+  if (code === "NO_HISTORY") {
+    if (!hasCards) {
+      ln.emptyReason = res?.message || LN_NO_HISTORY_MESSAGE
+      ln.errorCode = "NO_HISTORY"
+    }
+    return
+  }
+  if (code === "NO_NEW_WORDS") {
+    if (!hasCards) {
+      ln.emptyReason = res?.message || "No new words from History to learn today."
+      ln.errorCode = "NO_NEW_WORDS"
+    }
+    return
+  }
+  if (code === "IN_PROGRESS") return
+  if (hasCards) {
+    toast(res?.message || "Could not build new cards today.")
+    return
+  }
+  ln.emptyReason = ""
+  ln.error = res?.message || "Could not build today's cards. Try again."
+  ln.errorCode = code
+}
+
+async function openLearning() {
+  const ln = state.learning
+  if (ln.loading) return
+  ln.loading = true
+  if (!ln.snapshot) renderLearning()
+  let res
+  try {
+    res = await api.learningState()
+  } catch {
+    res = { ok: false, code: "LOAD_FAILED", message: "Could not load Learning. Try again." }
+  }
+  ln.loading = false
+  if (!res?.ok || !res.state) {
+    if (ln.snapshot) {
+      toast(res?.message || "Could not refresh Learning.")
+      renderLearning()
+    } else {
+      ln.error = res?.message || "Could not load Learning. Try again."
+      ln.errorCode = res?.code || "LOAD_FAILED"
+      renderLearning()
+    }
+    return
+  }
+  applyLearningSnapshot(res.state)
+  if (!ln.cardSessionReady) buildCardSession()
+  await lnEnsureDailyCards()
+  renderLearning()
+  if (ln.tab === "practice") lnFocusSpellInput()
+}
+
+async function lnRetryGenerate() {
+  const ln = state.learning
+  if (ln.generating) return
+  ln.error = ""
+  ln.errorCode = ""
+  ln.emptyReason = ""
+  renderLearning()
+  if (!ln.cardSessionReady && ln.snapshot?.cards?.length) buildCardSession()
+  await lnEnsureDailyCards()
+  renderLearning()
+}
+
+function lnSetTab(tab) {
+  if (!["cards", "practice", "mistakes"].includes(tab)) return
+  const ln = state.learning
+  if (ln.tab === tab) return
+  ln.tab = tab
+  ln.flipped = false
+  if (tab === "practice" && !ln.practiceBuilt) buildPracticeSession()
+  renderLearning()
+  if (tab === "practice") lnFocusSpellInput()
+}
+
+function lnFlipCard(force) {
+  const ln = state.learning
+  if (!lnCurrentCardEntry()) return
+  ln.flipped = typeof force === "boolean" ? force : !ln.flipped
+  const el = $("#learning-view .flip-card")
+  if (el) {
+    el.classList.toggle("is-flipped", ln.flipped)
+    el.setAttribute("aria-label", ln.flipped ? "Flip back to the front" : "Flip to reveal the meaning")
+  }
+}
+
+function lnSetCardControlsDisabled(disabled) {
+  const view = $("#learning-view")
+  if (!view) return
+  for (const button of $$(".rate-card, .v2-minor-actions button", view)) {
+    button.disabled = disabled
+  }
+}
+
+function lnFormatInterval(dueAt, nowIso) {
+  const due = Date.parse(dueAt)
+  const now = Date.parse(nowIso) || Date.now()
+  if (Number.isNaN(due)) return ""
+  const minutes = Math.max(1, Math.round((due - now) / 60000))
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} hr`
+  const days = Math.round(hours / 24)
+  return `${days} ${days === 1 ? "day" : "days"}`
+}
+
+async function lnRateCard(rating) {
+  const ln = state.learning
+  if (ln.cardBusy || !ln.flipped) return
+  const ratingKey = LN_RATINGS.some((item) => item.key === rating) ? rating : null
+  if (!ratingKey) return
+  const entry = lnCurrentCardEntry()
+  if (!entry) return
+  const card = lnCardById(entry.cardId)
+  if (!card) {
+    ln.cardQueue.shift()
+    ln.flipped = false
+    renderLearning()
+    return
+  }
+  if ((Number(ln.snapshot?.reviewedToday) || 0) >= (ln.snapshot?.limits?.dailyCap ?? 50)) {
+    ln.cardQueue = []
+    ln.flipped = false
+    renderLearning()
+    toast("Daily review limit reached. Come back tomorrow.")
+    return
+  }
+  ln.cardBusy = true
+  lnSetCardControlsDisabled(true)
+  let res
+  try {
+    res = await api.learningReview({
+      cardId: card.id,
+      skill: "recognition",
+      rating: ratingKey,
+      mode: "cards",
+      elapsedMs: Math.max(0, Date.now() - (ln.cardAskedAt || Date.now())),
+    })
+  } catch {
+    res = { ok: false, message: "Could not save your rating. Try again." }
+  }
+  ln.cardBusy = false
+  if (!res?.ok || !res.state) {
+    toast(res?.message || "Could not save your rating. Try again.")
+    renderLearning()
+    return
+  }
+  applyLearningSnapshot(res.state)
+  const current = ln.cardQueue.shift()
+  if (current) {
+    ln.cardReviewed.add(current.cardId)
+    if ((ratingKey === "again" || ratingKey === "hard") && !current.relearn) {
+      ln.cardQueue.splice(Math.min(1, ln.cardQueue.length), 0, { ...current, relearn: true })
+    }
+  }
+  ln.flipped = false
+  ln.cardAskedAt = Date.now()
+  const meta = LN_RATINGS.find((item) => item.key === ratingKey)
+  const skill = res.state.cards?.find((item) => item.id === card.id)?.skills?.recognition
+  const interval = lnFormatInterval(skill?.dueAt, res.state.now)
+  toast(`${card.word} · ${meta?.label || ratingKey}${interval ? ` · ${interval}` : ""}`)
+  renderLearning()
+}
+
+async function lnTooEasy() {
+  const ln = state.learning
+  if (ln.cardBusy) return
+  const entry = lnCurrentCardEntry()
+  if (!entry) return
+  const card = lnCardById(entry.cardId)
+  if (!card) return
+  ln.cardBusy = true
+  lnSetCardControlsDisabled(true)
+  let res
+  try {
+    res = await api.learningTooEasy(card.id)
+  } catch {
+    res = { ok: false, message: "Could not update the card. Try again." }
+  }
+  ln.cardBusy = false
+  if (!res?.ok || !res.state) {
+    toast(res?.message || "Could not update the card. Try again.")
+    renderLearning()
+    return
+  }
+  applyLearningSnapshot(res.state)
+  ln.cardQueue.shift()
+  ln.cardReviewed.add(card.id)
+  ln.flipped = false
+  ln.cardAskedAt = Date.now()
+  // A mastered card must not remain in a previously built Practice session.
+  ln.practiceBuilt = false
+  ln.practiceQueue = []
+  ln.practicePos = 0
+  ln.practiceAnswer = null
+  ln.practiceBusy = false
+  ln.spellingValue = ""
+  toast(`${card.word} · mastered`)
+  renderLearning()
+}
+
+function lnSkipCard() {
+  const ln = state.learning
+  if (ln.cardBusy) return
+  const entry = ln.cardQueue.shift()
+  if (!entry) return
+  ln.cardQueue.push({ ...entry })
+  ln.flipped = false
+  ln.cardAskedAt = Date.now()
+  toast("Skipped")
+  renderLearning()
+}
+
+async function lnSpeak(word, button) {
+  const ln = state.learning
+  const text = String(word || "").trim()
+  if (!text) return
+  if (ln.speakingButton && ln.speakingButton !== button) ln.speakingButton.classList.remove("is-speaking")
+  if (ln.speakTimer) clearTimeout(ln.speakTimer)
+  if (button && button.classList) {
+    button.classList.add("is-speaking")
+    ln.speakingButton = button
+    ln.speakTimer = setTimeout(() => {
+      button.classList.remove("is-speaking")
+      if (ln.speakingButton === button) ln.speakingButton = null
+      ln.speakTimer = null
+    }, 900)
+  }
+  let res
+  try {
+    res = await api.speak(text)
+  } catch {
+    res = { ok: false }
+  }
+  if (!res?.ok) toast("Audio unavailable")
+}
+
+function lnFocusSpellInput() {
+  const ln = state.learning
+  if (ln.tab !== "practice" || ln.practiceAnswer || ln.practiceBusy) return
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "spelling") return
+  requestAnimationFrame(() => {
+    const input = $("#spell-input")
+    if (input && !input.disabled) input.focus({ preventScroll: true })
+  })
+}
+
+function lnUpdateSpellDom() {
+  const ln = state.learning
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "spelling") return
+  const area = $("#spelling-area")
+  if (!area) return
+  const answer = String(question.answer || "")
+  const value = String(ln.spellingValue || "")
+  const boxes = Array.from(area.querySelectorAll(".spell-box"))
+  boxes.forEach((box, index) => {
+    const char = value[index] || ""
+    let cls = "spell-box"
+    if (char) cls += char.toLowerCase() === answer[index]?.toLowerCase() ? " is-correct" : " is-wrong"
+    else if (index === value.length) cls += " is-current"
+    box.className = cls
+    box.textContent = char
+  })
+  const input = $("#spell-input")
+  if (input && input.value !== value) input.value = value
+}
+
+async function lnRecordPracticeAnswer(question, correct, extra) {
+  const ln = state.learning
+  if (ln.practiceBusy || ln.practiceAnswer) return
+  ln.practiceBusy = true
+  const correctAnswer = question.kind === "choice" ? question.correctText : question.answer
+  const yourAnswer =
+    extra?.yourAnswer ?? (question.kind === "choice" ? question.options[extra?.selected ?? -1] : ln.spellingValue || "(blank)")
+  let res
+  try {
+    res = await api.learningReview({
+      cardId: question.cardId,
+      skill: question.skill,
+      rating: correct ? "good" : "again",
+      mode: "practice",
+      correct,
+      questionKind: question.kind === "choice" ? "Choice" : "Spelling",
+      yourAnswer,
+      correctAnswer,
+      elapsedMs: Math.max(0, Date.now() - (ln.practiceAskedAt || Date.now())),
+    })
+  } catch {
+    res = { ok: false, message: "Could not save that answer. Try again." }
+  }
+  ln.practiceBusy = false
+  if (!res?.ok || !res.state) {
+    toast(res?.message || "Could not save that answer. Try again.")
+    renderLearning()
+    return
+  }
+  applyLearningSnapshot(res.state)
+  ln.practiceAnswer = {
+    selected: extra?.selected ?? -1,
+    correct,
+    yourAnswer: String(yourAnswer ?? ""),
+    correctAnswer: String(correctAnswer ?? ""),
+    reveal: Boolean(extra?.reveal),
+  }
+  ln.practiceDone += 1
+  if (correct) ln.practiceCorrect += 1
+  if (!correct && !question.priority) {
+    lnInsertPracticeRetry(question)
+  }
+  renderLearning()
+}
+
+function lnChooseOption(index) {
+  const ln = state.learning
+  if (ln.practiceBusy || ln.practiceAnswer) return
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "choice") return
+  if (!Number.isInteger(index) || index < 0 || index >= question.options.length) return
+  void lnRecordPracticeAnswer(question, index === question.correctIndex, {
+    selected: index,
+    yourAnswer: question.options[index],
+    reveal: false,
+  })
+}
+
+async function lnJudgeSpelling(revealed) {
+  const ln = state.learning
+  if (ln.practiceBusy || ln.practiceAnswer) return
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "spelling") return
+  const answer = String(question.answer || "")
+  const typed = String(ln.spellingValue || "").trim()
+  const correct = !revealed && typed.toLowerCase() === answer.toLowerCase()
+  if (revealed) {
+    ln.spellingValue = answer
+    lnUpdateSpellDom()
+  }
+  await lnRecordPracticeAnswer(question, correct, {
+    selected: -1,
+    yourAnswer: revealed ? "(revealed answer)" : typed || "(blank)",
+    reveal: Boolean(revealed),
+  })
+}
+
+function lnSpellingInput(event) {
+  const ln = state.learning
+  const input = event.target
+  if (!(input instanceof HTMLInputElement) || input.id !== "spell-input") return
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "spelling" || ln.practiceAnswer || ln.practiceBusy) return
+  const answer = String(question.answer || "")
+  const cleaned = input.value.replace(/[^a-zA-Z]/g, "").toLowerCase().slice(0, answer.length)
+  if (input.value !== cleaned) input.value = cleaned
+  ln.spellingValue = cleaned
+  lnUpdateSpellDom()
+  if (cleaned.length >= answer.length) void lnJudgeSpelling(false)
+}
+
+function lnSpellHint() {
+  const ln = state.learning
+  if (ln.practiceAnswer || ln.practiceBusy) return
+  const question = lnCurrentQuestion()
+  if (!question || question.kind !== "spelling") return
+  if (!ln.spellingValue) {
+    ln.spellingValue = String(question.answer || "")[0] || ""
+    lnUpdateSpellDom()
+    lnFocusSpellInput()
+  }
+}
+
+function lnNextPractice() {
+  const ln = state.learning
+  if (!ln.practiceAnswer || ln.practiceBusy) return
+  ln.practicePos += 1
+  ln.practiceAnswer = null
+  ln.spellingValue = ""
+  ln.practiceAskedAt = Date.now()
+  renderLearning()
+  lnFocusSpellInput()
+}
+
+function lnRestartPractice() {
+  const ln = state.learning
+  buildPracticeSession()
+  renderLearning()
+  lnFocusSpellInput()
+}
+
+async function lnMarkMastered(id) {
+  const ln = state.learning
+  if (!id || ln.mistakeBusy) return
+  const item = ln.snapshot?.mistakes?.find((mistake) => mistake.id === id)
+  ln.mistakeBusy = true
+  let res
+  try {
+    res = await api.learningMarkMastered(id)
+  } catch {
+    res = { ok: false, message: "Could not update Mistakes. Try again." }
+  }
+  ln.mistakeBusy = false
+  if (!res?.ok || !res.state) {
+    toast(res?.message || "Could not update Mistakes. Try again.")
+    return
+  }
+  applyLearningSnapshot(res.state)
+  if (item) toast(`${item.word} marked mastered`)
+  renderLearning()
+}
+
+async function lnRequestClearMistakes() {
+  const ln = state.learning
+  const count = ln.snapshot?.mistakes?.length || 0
+  if (!count || ln.mistakeBusy) return
+  const confirmed = await confirmAction({
+    title: "Clear all mistakes?",
+    message: `Remove ${count} saved mistake${count === 1 ? "" : "s"} from Mistakes.`,
+    confirmLabel: "Clear all",
+    cancelLabel: "Cancel",
+    danger: true,
+  })
+  if (!confirmed) return
+  ln.mistakeBusy = true
+  let res
+  try {
+    res = await api.learningClearMistakes()
+  } catch {
+    res = { ok: false, message: "Could not clear Mistakes. Try again." }
+  }
+  ln.mistakeBusy = false
+  if (!res?.ok || !res.state) {
+    toast(res?.message || "Could not clear Mistakes. Try again.")
+    return
+  }
+  applyLearningSnapshot(res.state)
+  toast("Mistakes cleared")
+  renderLearning()
+}
+
+function handleLearningClick(event) {
+  const app = $("#learning-app")
+  if (!app) return
+  const target = event.target instanceof Element ? event.target.closest("[data-ln-action]") : null
+  if (!target || !app.contains(target)) return
+  const action = target.dataset.lnAction
+  if (action === "speak") {
+    void lnSpeak(target.dataset.word || "", target)
+  } else if (action === "flip") {
+    lnFlipCard()
+  } else if (action === "tab") {
+    lnSetTab(target.dataset.tab || "")
+  } else if (action === "rate") {
+    void lnRateCard(target.dataset.rating || "")
+  } else if (action === "too-easy") {
+    void lnTooEasy()
+  } else if (action === "skip") {
+    lnSkipCard()
+  } else if (action === "go-practice") {
+    lnSetTab("practice")
+  } else if (action === "go-cards") {
+    lnSetTab("cards")
+  } else if (action === "go-mistakes") {
+    lnSetTab("mistakes")
+  } else if (action === "restart-practice") {
+    lnRestartPractice()
+  } else if (action === "choose") {
+    lnChooseOption(Number(target.dataset.option))
+  } else if (action === "spell-hint") {
+    lnSpellHint()
+  } else if (action === "spell-reveal") {
+    void lnJudgeSpelling(true)
+  } else if (action === "next-question") {
+    lnNextPractice()
+  } else if (action === "mark-mastered") {
+    void lnMarkMastered(target.dataset.mistakeId || "")
+  } else if (action === "clear-mistakes") {
+    void lnRequestClearMistakes()
+  } else if (action === "retry-generate") {
+    void lnRetryGenerate()
+  } else if (action === "open-history") {
+    showPage("history")
+  }
+}
+
+function handleLearningKeydown(event) {
+  if (state.currentPage !== "learning") return
+  const backdrop = $("#confirm-backdrop")
+  if (backdrop && !backdrop.hidden) return
+  const ln = state.learning
+  const target = event.target
+  const tag = target instanceof HTMLElement ? target.tagName : ""
+  const inInput = tag === "INPUT" || tag === "TEXTAREA" || (target instanceof HTMLElement && target.isContentEditable)
+  const onButton = target instanceof HTMLButtonElement
+  if (ln.tab === "cards") {
+    if (inInput) return
+    if ((event.key === " " || event.key === "Enter") && !onButton) {
+      if (!lnCurrentCardEntry()) return
+      event.preventDefault()
+      lnFlipCard()
+      return
+    }
+    if (ln.flipped && ["1", "2", "3", "4"].includes(event.key) && !onButton) {
+      event.preventDefault()
+      const key = LN_RATINGS[Number(event.key) - 1]?.key
+      if (key) void lnRateCard(key)
+    }
+    return
+  }
+  if (ln.tab === "practice") {
+    if (event.key === "Enter" && ln.practiceAnswer && !onButton && !ln.practiceBusy) {
+      event.preventDefault()
+      lnNextPractice()
+    }
+  }
+}
+
+function wireLearning() {
+  const app = $("#learning-app")
+  app?.addEventListener("click", handleLearningClick)
+  app?.addEventListener("input", lnSpellingInput)
+  window.addEventListener("keydown", handleLearningKeydown)
+}
+
 async function boot() {
   if (!api) {
     document.body.innerHTML = `<main style="padding:40px;font-family:sans-serif">应用初始化失败：preload 接口不可用。</main>`
@@ -2402,6 +3761,7 @@ async function boot() {
   }
   initAutoHideScrollbars()
   wireEvents()
+  wireLearning()
   api.onHistoryChanged?.(() => {
     if (state.currentPage === "history") {
       refreshHistory({ silent: true, reason: "bridge" })

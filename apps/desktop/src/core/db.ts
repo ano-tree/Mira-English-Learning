@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -96,6 +96,68 @@ CREATE TABLE IF NOT EXISTS dictionaries (
   status TEXT NOT NULL DEFAULT 'ready',
   imported_at TEXT,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS learning_cards (
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  word TEXT NOT NULL,
+  normalized TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL CHECK (type IN ('word', 'phrase')),
+  ipa_uk TEXT,
+  ipa_us TEXT,
+  source TEXT,
+  source_label TEXT,
+  senses_json TEXT NOT NULL DEFAULT '[]',
+  examples_json TEXT NOT NULL DEFAULT '[]',
+  origin TEXT NOT NULL DEFAULT 'ai',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_learning_cards_day ON learning_cards (day);
+
+CREATE TABLE IF NOT EXISTS learning_skills (
+  card_id TEXT NOT NULL REFERENCES learning_cards(id) ON DELETE CASCADE,
+  skill TEXT NOT NULL CHECK (skill IN ('recognition', 'spelling')),
+  state TEXT NOT NULL DEFAULT 'new',
+  stability REAL NOT NULL DEFAULT 0,
+  difficulty REAL NOT NULL DEFAULT 0,
+  reps INTEGER NOT NULL DEFAULT 0,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  due_at TEXT NOT NULL,
+  last_review_at TEXT,
+  last_rating TEXT,
+  wrong_weight REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (card_id, skill)
+);
+CREATE INDEX IF NOT EXISTS idx_learning_skills_due ON learning_skills (due_at);
+
+CREATE TABLE IF NOT EXISTS learning_review_logs (
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL,
+  skill TEXT NOT NULL,
+  rating TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  correct INTEGER NOT NULL DEFAULT 1,
+  question_kind TEXT,
+  elapsed_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_learning_review_logs_card ON learning_review_logs (card_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_learning_review_logs_created ON learning_review_logs (created_at);
+
+CREATE TABLE IF NOT EXISTS learning_mistakes (
+  id TEXT PRIMARY KEY,
+  card_id TEXT,
+  word_id TEXT NOT NULL,
+  word TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('Choice', 'Spelling')),
+  your_answer TEXT NOT NULL,
+  correct_answer TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (word_id, kind)
 );
 `
 

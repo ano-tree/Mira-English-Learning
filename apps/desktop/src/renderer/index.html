@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="styles/base.css" />
     <link rel="stylesheet" href="styles/b2.css" />
     <link rel="stylesheet" href="styles/app.css" />
+    <link rel="stylesheet" href="styles/learning.css" />
   </head>
   <body class="tpl-b2 el-app">
     <div class="app el-app-shell">
@@ -83,7 +84,7 @@
         <div class="el-side-spacer"></div>
 
         <div class="el-side-foot">
-          <span class="el-version" id="app-version">v0.20.1</span>
+          <span class="el-version" id="app-version">v0.21.0</span>
           <button class="el-settings-link" type="button" data-page="settings">
             <span class="icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -143,15 +144,18 @@
             </section>
 
             <!-- LEARNING -->
-            <section class="page" id="page-learning" data-page="learning" role="tabpanel" aria-label="Learning">
+            <section class="page el-learning-page" id="page-learning" data-page="learning" role="tabpanel" aria-label="Learning">
               <div class="page-head">
                 <div>
                   <h2>Learning</h2>
                 </div>
               </div>
-              <div class="el-panel el-placeholder">
-                <span class="el-placeholder-glyph">Aa</span>
-                <h3>即将推出</h3>
+              <div class="el-learning" id="learning-app">
+                <nav class="el-ln-tabs" id="learning-tabs" role="tablist" aria-label="Learning sections"></nav>
+                <div class="el-ln-stage" id="learning-stage">
+                  <section class="el-ln-view" id="learning-view" aria-live="polite"></section>
+                  <aside class="el-ln-progress" id="learning-progress" aria-label="Today's progress"></aside>
+                </div>
               </div>
             </section>
 

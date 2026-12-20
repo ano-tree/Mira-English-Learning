@@ -51,14 +51,14 @@ test("M5 bridge heartbeat records activity, rejects bad token/origin, and rows d
   const heartbeat = await fetch(`${bridge.url}/v1/heartbeat`, {
     method: "POST",
     headers: auth,
-    body: JSON.stringify({ version: "0.20.1" }),
+    body: JSON.stringify({ version: "0.21.0" }),
   })
   assert.equal(heartbeat.status, 200)
   const heartbeatBody = (await heartbeat.json()) as { ok: boolean; serverTime: string }
   assert.equal(heartbeatBody.ok, true)
   assert.ok(Number.isFinite(Date.parse(heartbeatBody.serverTime)))
   assert.equal(events.at(-1)?.type, "heartbeat")
-  assert.equal(events.at(-1)?.version, "0.20.1")
+  assert.equal(events.at(-1)?.version, "0.21.0")
   assert.equal(events.at(-1)?.route, "/v1/heartbeat")
   assert.equal(JSON.stringify(events).includes(token), false)
 
@@ -75,7 +75,7 @@ test("M5 bridge heartbeat records activity, rejects bad token/origin, and rows d
   const badOrigin = await fetch(`${bridge.url}/v1/heartbeat`, {
     method: "POST",
     headers: { ...auth, Origin: "https://evil.example" },
-    body: JSON.stringify({ version: "0.20.1" }),
+    body: JSON.stringify({ version: "0.21.0" }),
   })
   assert.equal(badOrigin.status, 403)
   assert.equal(events.length, beforeBadOrigin, "origin rejection must not be recorded as extension auth failure")
@@ -83,7 +83,7 @@ test("M5 bridge heartbeat records activity, rejects bad token/origin, and rows d
   const wrongToken = await fetch(`${bridge.url}/v1/heartbeat`, {
     method: "POST",
     headers: { ...auth, Authorization: "Bearer not-the-token" },
-    body: JSON.stringify({ version: "0.20.1" }),
+    body: JSON.stringify({ version: "0.21.0" }),
   })
   assert.equal(wrongToken.status, 401)
   assert.equal(events.at(-1)?.type, "auth_failed")
@@ -126,7 +126,7 @@ test("M5 rotating token persists a fresh token, invalidates the old bridge and k
   const newAccepted = await fetch(`${bridge.url}/v1/heartbeat`, {
     method: "POST",
     headers: { Authorization: `Bearer ${newToken}`, "Content-Type": "application/json", Origin: "edge-extension://abcdefghijklmnop" },
-    body: JSON.stringify({ version: "0.20.1" }),
+    body: JSON.stringify({ version: "0.21.0" }),
   })
   assert.equal(newAccepted.status, 200)
 
