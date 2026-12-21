@@ -4,8 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 
-import type { DictionaryHit, DictionaryLookup } from "../../../packages/plugin/src/core/dictionary.ts"
-import type { HistoryEvent } from "../../../packages/plugin/src/core/types.ts"
+import type { DictionaryHit, DictionaryLookup } from "../../../packages/core/src/dictionary.ts"
+import type { HistoryEvent } from "../../../packages/core/src/types.ts"
 import { LocalDatabase } from "../src/core/db.ts"
 import {
   LearningError,

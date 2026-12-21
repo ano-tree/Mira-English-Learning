@@ -380,7 +380,7 @@ function registerIpc() {
     getEventById,
     queryHistory,
     importLegacyIntoLocal,
-    resolveLegacyOpenCodeDbPath,
+    resolveLegacyDataPath,
     getSetting,
     setSetting,
   } = core
@@ -472,13 +472,13 @@ function registerIpc() {
     return database.read((db) => getEventById(db, id) ?? null)
   })
 
-  ipcMain.handle("legacy:detect", async () => detectLegacy(resolveLegacyOpenCodeDbPath()))
+  ipcMain.handle("legacy:detect", async () => detectLegacy(resolveLegacyDataPath()))
 
   ipcMain.handle("legacy:import", async () => {
     if (legacyImportInFlight) return { ok: false, code: "IMPORT_IN_PROGRESS", message: "正在导入，请稍候。" }
     legacyImportInFlight = true
     try {
-      const sourcePath = resolveLegacyOpenCodeDbPath()
+      const sourcePath = resolveLegacyDataPath()
       logger?.info("legacy import requested")
       return await importLegacyIntoLocal(database, {
         sourcePath,
@@ -1425,7 +1425,7 @@ async function boot() {
     getEventById: repositoryModule.getEventById,
     queryHistory: repositoryModule.queryHistory,
     importLegacyIntoLocal: legacyModule.importLegacyIntoLocal,
-    resolveLegacyOpenCodeDbPath: pathsModule.resolveLegacyOpenCodeDbPath,
+    resolveLegacyDataPath: pathsModule.resolveLegacyDataPath,
     goal: goalModule,
     dictionaryInfo: dictionaryInfoModule,
     dictionaryLibrary: dictionaryLibraryModule,

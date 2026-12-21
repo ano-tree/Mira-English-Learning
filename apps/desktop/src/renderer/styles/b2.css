@@ -76,7 +76,7 @@ body.tpl-b2 .app::after {
   pointer-events: none;
 }
 
-/* ---------- mock OpenCode sidebar: receding ink, not chrome ---------- */
+/* ---------- sidebar / quiet chrome accents ---------- */
 body.tpl-b2 .side {
   background: #efeadf;
   border-right: 1px solid var(--line);

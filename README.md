@@ -6,6 +6,8 @@
 
 **当前版本：v1.00.0** · [MIT License](LICENSE)
 
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest)（`Mira-Setup-1.00.0.exe` / `Mira-v1.00.0-win-x64.zip`） · 更新内容见 [更新说明](#更新说明)
+
 ---
 
 ## 界面预览
@@ -105,7 +107,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式一：使用安装包（推荐）
 
-如果你拿到的文件是 `Mira-Setup-1.00.0.exe`：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 `Mira-Setup-1.00.0.exe`（或使用你已有的同名文件）：
 
 1. 双击 `Mira-Setup-1.00.0.exe`。
 2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
@@ -116,7 +118,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式二：使用便携版压缩包
 
-如果你拿到的文件是 `Mira-v1.00.0-win-x64.zip`：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 `Mira-v1.00.0-win-x64.zip`（或使用你已有的同名文件）：
 
 1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
 2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
@@ -160,7 +162,7 @@ node scripts\package-windows.mjs
 
 可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。
 
-> 公开仓库不包含本地词典数据库。如果本机存在 `data\dictionaries\dictionary.sqlite`，打包时会自动复制进安装包；否则可在软件运行后到 Dictionary 页面自行添加 SQLite / MDX 词典，或参考 [docs/dictionaries.md](docs/dictionaries.md)。
+> 公开仓库和 Release 下载包**不内置第三方版权词典**，安装即可使用全部学习功能；如需离线词典，请在 Dictionary 页面添加你自己的 SQLite / MDX 词典，或参考 [docs/dictionaries.md](docs/dictionaries.md)。从源码打包时，若你本机存在 `data\dictionaries\dictionary.sqlite` 并想打进本地安装包，脚本会自动复制。
 
 ---
 
@@ -308,9 +310,29 @@ apps/desktop/           Windows 桌面软件（Electron + 原生前端 + 本地 
   src/renderer/         页面界面与样式
   test/                 单元测试
 packages/extension/     Edge / Chrome 划词扩展
+packages/core/         桌面软件共用的核心模块（词典查询、桥接、历史聚合、AI 服务接口）
 scripts/                词典导入、Windows 打包/安装、隐私扫描脚本
 docs/                   说明文档与界面截图
 ```
+
+---
+
+## 更新说明
+
+### v1.00.0（2026-12-21）
+
+首个正式版本：
+
+- 独立 Windows 桌面软件，Quiet Folio 风格界面，本地 SQLite 保存 History、Goal、学习进度与设置。
+- 浏览器划词扩展：Copy / Translation / Explain / Ask AI，所有查询自动写入 History。
+- History 搜索、类型筛选、详情、Copy result、选择模式批量制卡/删除、右键制卡/删除。
+- Learning 全英文学习模块：每日最多 10 张 AI 选词卡片、FSRS 风格复习、3D 翻面、语音朗读、Practice（先选择题后拼写）、Mistakes 错题本。
+- Dictionary 本地词典：支持添加 MDX / SQLite 词典、设为主词典、删除/回退、配置备份；“添加新词典”卡片始终排在最后。
+- 手动制作卡片支持单词与词组；本地词典未收录时自动使用 History 中保存的 AI 翻译结果与语境，不额外消费 AI 调用。
+- 多供应商模型设置（OpenCode Go、DeepSeek、Kimi、MiniMax、阿里云百炼、智谱 BigModel 及自定义），API Key 使用 Windows 安全存储加密，支持测试连接与网络重试。
+- Pairing 配对、Token 显示/复制/重新生成、扩展心跳、端口占用提示与系统代理直连修复。
+- 系统托盘、开机自动启动、数据库备份/恢复、异常退出恢复提示、日志自动轮转与脱敏。
+- 提供 Windows 安装包与便携版 zip，支持中文界面的完整安装/卸载/备份说明。
 
 ---
 

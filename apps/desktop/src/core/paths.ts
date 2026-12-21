@@ -46,7 +46,7 @@ export function resolveDictionaryPath(env: NodeJS.ProcessEnv = process.env): str
   return path.join(REPO_ROOT, "data", "dictionaries", "dictionary.sqlite")
 }
 
-export function resolveLegacyOpenCodeDbPath(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveLegacyDataPath(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.MIRA_LEGACY_DB?.trim() || env.ENGLISH_LEARNING_LEGACY_DB?.trim()
   if (override) return path.resolve(override)
   return path.join(os.homedir(), ".local", "share", "opencode", "opencode.db")

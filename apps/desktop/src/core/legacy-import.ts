@@ -1,9 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import { backup, DatabaseSync } from "node:sqlite"
-import { PLUGIN_ID } from "../../../../packages/plugin/src/core/constants.ts"
-import { aggregateEvents } from "../../../../packages/plugin/src/core/store.ts"
-import type { HistoryEvent, Profile, TextType } from "../../../../packages/plugin/src/core/types.ts"
+import { PLUGIN_ID } from "../../../../packages/core/src/constants.ts"
+import { aggregateEvents } from "../../../../packages/core/src/store.ts"
+import type { HistoryEvent, Profile, TextType } from "../../../../packages/core/src/types.ts"
 import type { LocalDatabase } from "./db.ts"
 import {
   countEvents,
@@ -70,7 +70,7 @@ export interface ImportLegacyOptions {
 }
 
 export function legacyPluginPrefix(pluginId: string = PLUGIN_ID): string {
-  // OpenCode stores plugin storage keys as plugin:<UTF-16BE hex of plugin id>:<key>.
+  // Old app versions store plugin storage keys as plugin:<UTF-16BE hex of plugin id>:<key>.
   return "plugin:" + Buffer.from(pluginId, "utf16le").swap16().toString("hex") + ":"
 }
 
@@ -252,7 +252,7 @@ export async function importLegacyIntoLocal(
 ): Promise<LegacyImportSummary> {
   const { sourcePath, backupsDir, force = false, now = () => new Date(), logger } = options
   if (!fs.existsSync(sourcePath)) {
-    return { ok: false, code: "LEGACY_NOT_FOUND", message: "未找到旧版 OpenCode 数据库。", sourcePath }
+    return { ok: false, code: "LEGACY_NOT_FOUND", message: "未找到旧版本地数据文件。", sourcePath }
   }
 
   const existingEvents = await database.read((db) => countEvents(db))

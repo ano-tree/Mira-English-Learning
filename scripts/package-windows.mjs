@@ -82,7 +82,7 @@ async function main() {
   fs.mkdirSync(appRoot, { recursive: true })
   copyDir(path.join(REPO, "apps", "desktop", "src"), path.join(appRoot, "apps", "desktop", "src"))
   copyDir(path.join(REPO, "apps", "desktop", "assets"), path.join(appRoot, "apps", "desktop", "assets"))
-  copyDir(path.join(REPO, "packages", "plugin", "src", "core"), path.join(appRoot, "packages", "plugin", "src", "core"))
+  copyDir(path.join(REPO, "packages", "core", "src"), path.join(appRoot, "packages", "core", "src"))
   fs.mkdirSync(path.join(appRoot, "scripts"), { recursive: true })
   fs.copyFileSync(
     path.join(REPO, "scripts", "import-custom-dictionary.py"),

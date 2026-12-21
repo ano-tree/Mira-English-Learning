@@ -1,12 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
-import { aggregateEvents, previewOf } from "../../../../packages/plugin/src/core/store.ts"
+import { aggregateEvents, previewOf } from "../../../../packages/core/src/store.ts"
 import type {
   ActionKind,
   HistoryEvent,
   HistoryItem,
   Profile,
   TextType,
-} from "../../../../packages/plugin/src/core/types.ts"
+} from "../../../../packages/core/src/types.ts"
 
 export interface HistorySnapshot {
   items: HistoryItem[]

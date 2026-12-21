@@ -14,8 +14,8 @@ import {
   readEvents,
 } from "../src/core/repository.ts"
 import { SqliteKV } from "../src/core/sqlite-kv.ts"
-import { VocabStore } from "../../../packages/plugin/src/core/store.ts"
-import type { HistoryEvent } from "../../../packages/plugin/src/core/types.ts"
+import { VocabStore } from "../../../packages/core/src/store.ts"
+import type { HistoryEvent } from "../../../packages/core/src/types.ts"
 import { startAppBridge } from "../src/core/bridge-runtime.ts"
 import { resolveDictionaryPath } from "../src/core/paths.ts"
 

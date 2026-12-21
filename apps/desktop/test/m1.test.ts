@@ -19,7 +19,7 @@ import {
   copyTextForEvent,
 } from "../src/core/repository.ts"
 import { SqliteKV } from "../src/core/sqlite-kv.ts"
-import { VocabStore } from "../../../packages/plugin/src/core/store.ts"
+import { VocabStore } from "../../../packages/core/src/store.ts"
 import {
   detectLegacy,
   importLegacyIntoLocal,

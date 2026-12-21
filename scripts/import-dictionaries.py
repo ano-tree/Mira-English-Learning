@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import local MDX dictionaries into a single SQLite database for the OpenCode plugin.
+"""Import local MDX dictionaries into a single SQLite database for Mira.
 
 Only dictionary files you legally obtained for personal use belong here. Never commit the
 raw MDX files or the generated database (`data/dictionaries/` is git-ignored).

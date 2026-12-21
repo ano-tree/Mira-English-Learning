@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 
-import type { DictionaryHit, DictionaryLookup } from "../../../../packages/plugin/src/core/dictionary.ts"
-import { normalizeLookupKey } from "../../../../packages/plugin/src/core/dictionary.ts"
-import type { Example, HistoryEvent, Sense } from "../../../../packages/plugin/src/core/types.ts"
+import type { DictionaryHit, DictionaryLookup } from "../../../../packages/core/src/dictionary.ts"
+import { normalizeLookupKey } from "../../../../packages/core/src/dictionary.ts"
+import type { Example, HistoryEvent, Sense } from "../../../../packages/core/src/types.ts"
 import type { LocalDatabase } from "./db.ts"
 import { getHistorySnapshot, getSetting, readEvents, readProfile, setSetting } from "./repository.ts"
 

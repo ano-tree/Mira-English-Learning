@@ -1,5 +1,5 @@
-import type { KV } from "../../../../packages/plugin/src/core/store.ts"
-import type { HistoryEvent, Profile } from "../../../../packages/plugin/src/core/types.ts"
+import type { KV } from "../../../../packages/core/src/store.ts"
+import type { HistoryEvent, Profile } from "../../../../packages/core/src/types.ts"
 import type { LocalDatabase } from "./db.ts"
 import {
   deleteSetting,

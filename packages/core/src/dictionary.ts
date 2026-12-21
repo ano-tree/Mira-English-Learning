@@ -179,7 +179,7 @@ function findAlias(db: DatabaseSync, key: string, sources: readonly string[] = S
 
 /**
  * Read-only local dictionary. Each lookup opens and closes the SQLite file so the dictionary
- * database can be re-imported / replaced while the OpenCode server is running, and so idle
+ * database can be re-imported / replaced while Mira is running, and so idle
  * plugin instances keep no file handle open.
  */
 export class Dictionary implements DictionaryLookup {

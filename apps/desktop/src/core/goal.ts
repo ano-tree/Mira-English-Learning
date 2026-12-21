@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { Profile } from "../../../../packages/plugin/src/core/types.ts"
+import type { Profile } from "../../../../packages/core/src/types.ts"
 import { readProfile, writeProfile } from "./repository.ts"
 
 export const MAX_GOAL_LENGTH = 1000

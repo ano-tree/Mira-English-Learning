@@ -937,9 +937,7 @@ function renderPairing(pairing) {
     if (conflict?.occupied) {
       const activePort = pairing?.port ?? state.bootstrap?.bridge?.port ?? "—"
       portWarning.hidden = false
-      portWarningText.textContent = conflict.legacyBridge
-        ? `端口 ${conflict.port} 被旧版 OpenCode 插件占用，当前使用 ${activePort}。停用旧插件或退出 OpenCode 后重启软件；扩展可重新测试连接。`
-        : `端口 ${conflict.port} 被占用，当前使用 ${activePort}。关闭占用端口的程序后重启软件；扩展可重新测试连接。`
+      portWarningText.textContent = `端口 ${conflict.port} 被占用，当前使用 ${activePort}。关闭占用端口的程序后重启软件；扩展可重新测试连接。`
     } else {
       portWarning.hidden = true
     }

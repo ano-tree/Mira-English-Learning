@@ -1,4 +1,4 @@
-import { ServiceError } from "../../../../packages/plugin/src/core/service.ts"
+import { ServiceError } from "../../../../packages/core/src/service.ts"
 import { createAiAdapter, toAiErrorInfo } from "./ai-adapter.ts"
 import type { LocalDatabase } from "./db.ts"
 import type { Logger } from "./logger.ts"

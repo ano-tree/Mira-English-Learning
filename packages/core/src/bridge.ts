@@ -241,7 +241,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         route: url.pathname,
         error: error instanceof Error ? error.message : String(error),
       })
-      sendJson(res, 500, { error: { code: "INTERNAL", message: "Unexpected bridge error. Check the OpenCode log." } }, cors)
+      sendJson(res, 500, { error: { code: "INTERNAL", message: "Unexpected bridge error. Check Mira's log." } }, cors)
     }
   }
 

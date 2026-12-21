@@ -9,8 +9,8 @@ import {
   normalizeLookupKey,
   type DictionaryHit,
   type DictionaryLookup,
-} from "../../../../packages/plugin/src/core/dictionary.ts"
-import type { DictionarySource, Example, Phonetic, Sense, TextType } from "../../../../packages/plugin/src/core/types.ts"
+} from "../../../../packages/core/src/dictionary.ts"
+import type { DictionarySource, Example, Phonetic, Sense, TextType } from "../../../../packages/core/src/types.ts"
 import type { LocalDatabase } from "./db.ts"
 import type { Logger } from "./logger.ts"
 import { REPO_ROOT } from "./paths.ts"

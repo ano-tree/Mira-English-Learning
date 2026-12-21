@@ -1,5 +1,5 @@
 import path from "node:path"
-import { ensureAppPaths, resolveLegacyOpenCodeDbPath } from "../src/core/paths.ts"
+import { ensureAppPaths, resolveLegacyDataPath } from "../src/core/paths.ts"
 import { LocalDatabase } from "../src/core/db.ts"
 import { createLogger } from "../src/core/logger.ts"
 import { importLegacyIntoLocal } from "../src/core/legacy-import.ts"
@@ -17,7 +17,7 @@ if (dataDirOverride) env.ENGLISH_LEARNING_DATA_DIR = dataDirOverride
 if (sourceOverride) env.ENGLISH_LEARNING_LEGACY_DB = sourceOverride
 
 const paths = ensureAppPaths(env)
-const sourcePath = resolveLegacyOpenCodeDbPath(env)
+const sourcePath = resolveLegacyDataPath(env)
 const logger = createLogger(paths.logsDir, { secrets: () => [env.OPENCODE_API_KEY] })
 const database = new LocalDatabase(paths.dbPath)
 
