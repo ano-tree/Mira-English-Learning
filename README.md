@@ -6,7 +6,7 @@
 
 **当前版本：v1.00.0** · [MIT License](LICENSE)
 
-**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest)（`Mira-Setup-1.00.0.exe` / `Mira-v1.00.0-win-x64.zip`） · 更新内容见 [更新说明](#更新说明)
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.00.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-Setup-1.00.0.exe) · [Mira-v1.00.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-v1.00.0-win-x64.zip) · [更新说明](#更新说明)
 
 ---
 
@@ -107,7 +107,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式一：使用安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 `Mira-Setup-1.00.0.exe`（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.00.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-Setup-1.00.0.exe)（或使用你已有的同名文件）：
 
 1. 双击 `Mira-Setup-1.00.0.exe`。
 2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
@@ -118,7 +118,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式二：使用便携版压缩包
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 `Mira-v1.00.0-win-x64.zip`（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.00.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-v1.00.0-win-x64.zip)（或使用你已有的同名文件）：
 
 1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
 2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
