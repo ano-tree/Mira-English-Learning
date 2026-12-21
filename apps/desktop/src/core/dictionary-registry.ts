@@ -182,7 +182,7 @@ export async function buildDictionaryReport(options: {
     return [] as AddedDictionaryInfo[]
   })
   const builtinCards: ManagedDictionaryCard[] = (base.dictionaries || [])
-    .filter((card) => !disabledSet.has(card.id))
+    .filter((card) => !disabledSet.has(card.id) && card.status === "ready")
     .map((card) => ({ ...card }))
   const addedCards: AddedDictionaryCard[] = addedInfo.map(toAddedCard)
 

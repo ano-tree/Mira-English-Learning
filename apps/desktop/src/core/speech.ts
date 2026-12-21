@@ -9,6 +9,8 @@ const DEFAULT_HELPER = path.join(HERE, "speak-helper.ps1")
 export interface SpeechOptions {
   logger?: Logger
   helperPath?: string
+  /** Close the helper after this much idle time so it never sits in the background. */
+  idleMs?: number
 }
 
 export interface SpeakResult {
@@ -28,21 +30,66 @@ export interface SpeakResult {
 export class SpeechService {
   private readonly logger?: Logger
   private readonly helperPath: string
+  private readonly idleMs: number
   private proc: ChildProcessWithoutNullStreams | null = null
   private ready = false
   private starting: Promise<void> | null = null
   private closed = false
+  private idleTimer: NodeJS.Timeout | null = null
 
   constructor(options: SpeechOptions = {}) {
     this.logger = options.logger
     this.helperPath = options.helperPath || DEFAULT_HELPER
+    this.idleMs = Math.max(5000, Number(options.idleMs) || 45000)
   }
 
   warm(): void {
     if (this.closed) return
-    this.start().catch((error) => {
-      this.logger?.warn("speech helper unavailable", { error: error instanceof Error ? error.message : String(error) })
-    })
+    this.start()
+      .then(() => this.scheduleIdleClose())
+      .catch((error) => {
+        this.logger?.warn("speech helper unavailable", { error: error instanceof Error ? error.message : String(error) })
+      })
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private scheduleIdleClose(): void {
+    this.clearIdleTimer()
+    if (this.closed || !this.proc) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      this.stop()
+    }, this.idleMs)
+    this.idleTimer.unref?.()
+  }
+
+  /** Stop the helper process but keep this service reusable for the next click. */
+  stop(): void {
+    this.clearIdleTimer()
+    const proc = this.proc
+    this.proc = null
+    this.ready = false
+    this.starting = null
+    if (!proc) return
+    try {
+      proc.stdin.write("__QUIT__\n")
+      proc.stdin.end()
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        if (!proc.killed) proc.kill()
+      } catch {
+        // ignore
+      }
+    }, 800).unref?.()
   }
 
   private start(): Promise<void> {
@@ -145,6 +192,7 @@ export class SpeechService {
     try {
       const encoded = Buffer.from(cleaned, "utf8").toString("base64")
       this.proc.stdin.write(`${encoded}\n`)
+      this.scheduleIdleClose()
       return { ok: true }
     } catch (error) {
       this.logger?.warn("speech write failed", { error: error instanceof Error ? error.message : String(error) })
@@ -155,23 +203,6 @@ export class SpeechService {
   close(): void {
     if (this.closed) return
     this.closed = true
-    const proc = this.proc
-    this.proc = null
-    this.ready = false
-    this.starting = null
-    if (!proc) return
-    try {
-      proc.stdin.write("__QUIT__\n")
-      proc.stdin.end()
-    } catch {
-      // ignore
-    }
-    setTimeout(() => {
-      try {
-        if (!proc.killed) proc.kill()
-      } catch {
-        // ignore
-      }
-    }, 800).unref?.()
+    this.stop()
   }
 }

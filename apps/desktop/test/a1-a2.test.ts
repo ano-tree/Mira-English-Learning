@@ -542,3 +542,21 @@ function createFixtureDictionary(
     db.close()
   }
 }
+
+test("Dictionary report hides unavailable built-in cards when no dictionary file exists", async (t) => {
+  const tmp = tempDir(t, "el-dict-missing-")
+  const database = new LocalDatabase(path.join(tmp, "app.sqlite"))
+  t.after(() => database.close())
+  const missingPath = path.join(tmp, "dictionary.sqlite")
+  const report = await buildDictionaryReport({
+    database,
+    activeDictionaryPath: missingPath,
+    defaultPath: missingPath,
+  })
+  assert.equal(report.ok, false)
+  assert.equal(report.status, "missing")
+  assert.deepEqual(report.dictionaries, [])
+  assert.equal(report.available, false)
+  assert.equal(report.totals.entries, 0)
+  assert.equal(report.primaryId, null)
+})

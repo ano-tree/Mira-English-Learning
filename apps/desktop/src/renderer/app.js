@@ -3,6 +3,7 @@ const api = window.englishLearning
 const BASE_FORM_HINT_RE = /^已按原形\s+.+?\s+查询[。.]?$/
 const SEARCH_DEBOUNCE_MS = 180
 const POLL_INTERVAL_MS = 15000
+const HISTORY_BATCH_SIZE = 80
 
 const state = {
   bootstrap: null,
@@ -34,6 +35,8 @@ const state = {
   confirmResolver: null,
   historySelectMode: false,
   historySelected: new Set(),
+  historyRenderLimit: 0,
+  historyViewKey: "",
   historyMenu: null,
   historyActionStatus: "",
   historyBusy: false,
@@ -45,6 +48,8 @@ const state = {
   goalLoaded: false,
   goalDirty: false,
   goalSaving: false,
+  pendingGoalDraft: null,
+  pendingLearningSession: null,
   dictionary: null,
   dictionaryLoaded: false,
   dictAdding: false,
@@ -510,6 +515,36 @@ function renderNoMatches(snapshot) {
   syncHistorySelectionUi(snapshot)
 }
 
+function historyRowHtml(item) {
+  const checking = state.historySelectMode
+  const checked = checking && state.historySelected.has(item.key)
+  return `
+      <button class="history-row${item.key === state.selectedKey ? " is-selected" : ""}${checking ? " is-check-mode" : ""}${checked ? " is-checked" : ""}" type="button" data-entry-key="${escapeHtml(item.key)}" data-event-id="${escapeHtml(item.latestEventId)}" data-entry-type="${escapeHtml(item.type)}" aria-pressed="${checked ? "true" : "false"}">
+        ${checking ? `<span class="row-check${checked ? " is-checked" : ""}" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.2 8.4 3.1 3.1 6.5-6.9" /></svg></span>` : ""}
+        <span class="row-main">
+          <span class="row-word">${escapeHtml(item.text)}</span>
+          <span class="badge ${escapeHtml(item.type)}">${escapeHtml(item.type)}</span>
+          <span class="row-count">× ${Number(item.count)}</span>
+        </span>
+        <span class="row-preview">${escapeHtml(item.preview)}</span>
+        <span class="row-meta"><span>${escapeHtml(item.lastAction)}</span><i>·</i><span>${escapeHtml(formatTime(item.lastSeenAt))}</span></span>
+      </button>
+    `
+}
+
+function loadMoreHistoryRows() {
+  const snapshot = state.snapshot
+  const list = $("#history-list")
+  if (!snapshot || !list) return 0
+  const items = snapshot.items || []
+  if (state.historyRenderLimit >= items.length) return 0
+  const start = state.historyRenderLimit
+  const end = Math.min(items.length, start + HISTORY_BATCH_SIZE)
+  list.insertAdjacentHTML("beforeend", items.slice(start, end).map(historyRowHtml).join(""))
+  state.historyRenderLimit = end
+  return end - start
+}
+
 function renderHistory(snapshot) {
   const meta = $("#history-meta")
   const toolbar = $("#history-toolbar")
@@ -549,25 +584,16 @@ function renderHistory(snapshot) {
   let selected = snapshot.items.find((item) => item.key === previousKey)
   if (!selected) selected = snapshot.items[0]
   state.selectedKey = selected.key
-
-  list.innerHTML = snapshot.items
-    .map((item) => {
-      const checking = state.historySelectMode
-      const checked = checking && state.historySelected.has(item.key)
-      return `
-      <button class="history-row${item.key === state.selectedKey ? " is-selected" : ""}${checking ? " is-check-mode" : ""}${checked ? " is-checked" : ""}" type="button" data-entry-key="${escapeHtml(item.key)}" data-event-id="${escapeHtml(item.latestEventId)}" data-entry-type="${escapeHtml(item.type)}" aria-pressed="${checked ? "true" : "false"}">
-        ${checking ? `<span class="row-check${checked ? " is-checked" : ""}" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.2 8.4 3.1 3.1 6.5-6.9" /></svg></span>` : ""}
-        <span class="row-main">
-          <span class="row-word">${escapeHtml(item.text)}</span>
-          <span class="badge ${escapeHtml(item.type)}">${escapeHtml(item.type)}</span>
-          <span class="row-count">× ${Number(item.count)}</span>
-        </span>
-        <span class="row-preview">${escapeHtml(item.preview)}</span>
-        <span class="row-meta"><span>${escapeHtml(item.lastAction)}</span><i>·</i><span>${escapeHtml(formatTime(item.lastSeenAt))}</span></span>
-      </button>
-    `
-    })
-    .join("")
+  const viewKey = `${state.query.trim()}\u0000${state.filter}`
+  if (state.historyViewKey !== viewKey) {
+    state.historyViewKey = viewKey
+    state.historyRenderLimit = HISTORY_BATCH_SIZE
+  } else {
+    state.historyRenderLimit = Math.max(HISTORY_BATCH_SIZE, Math.min(snapshot.items.length, state.historyRenderLimit))
+  }
+  const initialEnd = Math.min(snapshot.items.length, state.historyRenderLimit)
+  list.innerHTML = snapshot.items.slice(0, initialEnd).map(historyRowHtml).join("")
+  state.historyRenderLimit = initialEnd
   syncHistorySelectionUi(snapshot)
 
   const keepDetail =
@@ -1237,6 +1263,15 @@ async function loadGoal(force = false) {
     const profile = await api.goalGet()
     state.goal = profile || { goal: "", updatedAt: "" }
     state.goalLoaded = true
+    if (typeof state.pendingGoalDraft === "string") {
+      const textarea = $("#goal-text")
+      if (textarea) textarea.value = state.pendingGoalDraft
+      state.pendingGoalDraft = null
+      state.goalDirty = true
+      updateGoalCount()
+      setStatusText($("#goal-save-status"), "有未保存的修改，点击“保存目标”后生效。", "")
+      return
+    }
     state.goalDirty = false
     renderGoal()
   } catch (error) {
@@ -1336,7 +1371,8 @@ function renderDictionary(report) {
   if (!report) return
   const ok = Boolean(report.ok)
   closeDictMenu()
-  const allCards = [...(report.dictionaries || []), ...(report.added || [])]
+  const readyBuiltIn = (report.dictionaries || []).filter((card) => card.status === "ready")
+  const allCards = [...readyBuiltIn, ...(report.added || [])]
   if (state.dictUi.selectedId && !allCards.some((card) => card.id === state.dictUi.selectedId)) {
     state.dictUi.selectedId = null
   }
@@ -1350,9 +1386,13 @@ function renderDictionary(report) {
   setText("#dict-total-size", report.sizeLabel || (report.sizeBytes ? report.sizeLabel : "—"))
   const grid = $("#dict-grid")
   if (grid) {
-    const builtIn = (report.dictionaries || []).map(dictionaryCardHtml).join("")
+    const builtIn = readyBuiltIn.map(dictionaryCardHtml).join("")
     const added = (report.added || []).map(dictionaryCardHtml).join("")
-    grid.innerHTML = builtIn + added + dictionaryAddCardHtml()
+    const empty =
+      allCards.length === 0
+        ? `<div class="dict-empty-state"><b>尚未添加本地词典</b><span>查询将回退到 AI。可以在下方修改默认路径指向已有词典，或添加新的 MDX / SQLite 词典。</span></div>`
+        : ""
+    grid.innerHTML = empty + builtIn + added + dictionaryAddCardHtml()
   }
   setText("#dict-path", report.path || "—")
   const resetBtn = $("#dict-reset-path-btn")
@@ -1524,6 +1564,7 @@ function providerLetter(name) {
 
 function providerStatus(provider) {
   if (!provider.enabled) return "gray"
+  if (provider.keyState === "unreadable") return "gray"
   const hasEnabledModel = provider.models.some((model) => model.enabled)
   if (provider.hasKey && hasEnabledModel && provider.lastTestStatus === "success") return "green"
   return "orange"
@@ -1688,22 +1729,31 @@ function renderAddProviderHtml() {
 function buildProviderDetailHtml(provider) {
   const ui = state.modelUi
   const preset = state.models.presets.find((item) => item.key === provider.presetKey)
-  const keyPlaceholder = provider.hasKey ? "已保存（点击眼睛查看）" : "输入 API Key"
+  const keyUnreadable = provider.keyState === "unreadable"
+  const keyPlaceholder = keyUnreadable
+    ? "无法解密已保存的 Key，请清除后重新填写"
+    : provider.hasKey
+      ? "已保存（点击眼睛查看）"
+      : "输入 API Key"
   const authHidden = provider.apiFormat === "anthropic" ? "" : " hidden"
   const statusText = ui.testBusy
     ? "正在测试连接…"
-    : provider.lastTestStatus === "success"
-      ? `上次测试成功 · ${formatFullTime(provider.lastTestAt)}`
-      : provider.lastTestStatus === "error"
-        ? `上次测试失败：${provider.lastTestError || "未知错误"}`
-        : "尚未测试连接"
+    : keyUnreadable
+      ? "API Key 无法解密，请重新填写"
+      : provider.lastTestStatus === "success"
+        ? `上次测试成功 · ${formatFullTime(provider.lastTestAt)}`
+        : provider.lastTestStatus === "error"
+          ? `上次测试失败：${provider.lastTestError || "未知错误"}`
+          : "尚未测试连接"
   const testClass = ui.testBusy
     ? ""
-    : provider.lastTestStatus === "success"
-      ? "is-success"
-      : provider.lastTestStatus === "error"
-        ? "is-error"
-        : ""
+    : keyUnreadable
+      ? "is-error"
+      : provider.lastTestStatus === "success"
+        ? "is-success"
+        : provider.lastTestStatus === "error"
+          ? "is-error"
+          : ""
 
   let modelsHtml = ""
   if (ui.addingModel) {
@@ -2058,12 +2108,13 @@ async function handleModelPaneClick(event) {
     const input = $("#provider-key-input")
     const status = $("#provider-key-status")
     const value = input ? input.value.trim() : ""
+    const hasUsableKey = provider.hasKey && provider.keyState !== "unreadable"
     if (!value) {
-      const message = provider.hasKey ? "API Key 已保存" : "请输入 API Key"
+      const message = hasUsableKey ? "API Key 已保存" : provider.keyState === "unreadable" ? "请先清除旧 Key，再输入新的 API Key" : "请输入 API Key"
       state.modelUi.keyStatus = message
-      state.modelUi.keyStatusKind = provider.hasKey ? "ok" : "error"
+      state.modelUi.keyStatusKind = hasUsableKey ? "ok" : "error"
       if (status) setStatusText(status, message, state.modelUi.keyStatusKind)
-      if (!provider.hasKey) toast(message)
+      if (!hasUsableKey) toast(message)
       return
     }
     if (state.modelUi.keyFromStore) {
@@ -2412,6 +2463,160 @@ async function addDictionaryPaths(paths) {
   }
 }
 
+function serializeLearningSession() {
+  const ln = state.learning
+  if (!ln.snapshot && !ln.cardSessionReady && !ln.practiceBuilt) return null
+  return {
+    day: ln.snapshot?.today || ln.sessionDay || "",
+    tab: ln.tab,
+    cardQueue: ln.cardQueue.map((entry) => ({ cardId: entry.cardId, relearn: Boolean(entry.relearn) })).slice(0, 200),
+    cardTotal: Number(ln.cardTotal) || 0,
+    cardReviewed: [...ln.cardReviewed].filter((id) => typeof id === "string").slice(0, 500),
+    cardSessionReady: Boolean(ln.cardSessionReady),
+    flipped: Boolean(ln.flipped),
+    practiceQueue: ln.practiceQueue.slice(0, 150),
+    practiceBuilt: Boolean(ln.practiceBuilt),
+    practicePos: Number(ln.practicePos) || 0,
+    practiceAnswer: ln.practiceAnswer ? { ...ln.practiceAnswer } : null,
+    practiceTotal: Number(ln.practiceTotal) || 0,
+    practiceDone: Number(ln.practiceDone) || 0,
+    practiceCorrect: Number(ln.practiceCorrect) || 0,
+    spellingValue: String(ln.spellingValue || ""),
+  }
+}
+
+function restoreLearningSessionIfValid() {
+  const saved = state.pendingLearningSession
+  state.pendingLearningSession = null
+  if (!saved || typeof saved !== "object") return false
+  const ln = state.learning
+  const snapshot = ln.snapshot
+  if (!snapshot) return false
+  if (saved.day && saved.day !== snapshot.today) return false
+  const cardIds = new Set((snapshot.cards || []).map((card) => card.id))
+  let restored = false
+  if (saved.cardSessionReady && Array.isArray(saved.cardQueue)) {
+    const queue = saved.cardQueue.filter(
+      (entry) =>
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.cardId === "string" &&
+        cardIds.has(entry.cardId),
+    )
+    if (queue.length === saved.cardQueue.length) {
+      ln.cardQueue = queue.map((entry) => ({ cardId: entry.cardId, relearn: Boolean(entry.relearn) })).slice(0, 200)
+      ln.cardTotal = Math.max(ln.cardQueue.length, Number(saved.cardTotal) || 0)
+      ln.cardReviewed = new Set(
+        (Array.isArray(saved.cardReviewed) ? saved.cardReviewed : []).filter(
+          (id) => typeof id === "string" && cardIds.has(id),
+        ),
+      )
+      ln.cardSessionReady = true
+      ln.flipped = Boolean(saved.flipped)
+      restored = true
+    }
+  }
+  if (saved.practiceBuilt && Array.isArray(saved.practiceQueue)) {
+    const queue = saved.practiceQueue
+    const valid =
+      queue.length <= 150 &&
+      queue.every(
+        (question) =>
+          question &&
+          typeof question === "object" &&
+          typeof question.cardId === "string" &&
+          cardIds.has(question.cardId) &&
+          (question.kind === "choice" || question.kind === "spelling") &&
+          typeof question.qid === "string" &&
+          (question.kind === "spelling"
+            ? typeof question.answer === "string"
+            : Array.isArray(question.options) &&
+              question.options.length >= 2 &&
+              Number.isInteger(question.correctIndex)),
+      )
+    if (valid) {
+      ln.practiceQueue = queue.map((question) => ({
+        ...question,
+        options: Array.isArray(question.options) ? question.options.map(String) : undefined,
+      }))
+      ln.practiceBuilt = true
+      ln.practicePos = Math.max(0, Math.min(ln.practiceQueue.length, Number(saved.practicePos) || 0))
+      ln.practiceTotal = ln.practiceQueue.length
+      ln.practiceDone = Math.max(0, Number(saved.practiceDone) || 0)
+      ln.practiceCorrect = Math.max(0, Number(saved.practiceCorrect) || 0)
+      ln.spellingValue = typeof saved.spellingValue === "string" ? saved.spellingValue : ""
+      ln.practiceAnswer =
+        ln.practicePos < ln.practiceQueue.length && saved.practiceAnswer && typeof saved.practiceAnswer === "object"
+          ? { ...saved.practiceAnswer }
+          : null
+      ln.practiceBusy = false
+      restored = true
+    }
+  }
+  if (["cards", "practice", "mistakes"].includes(saved.tab)) ln.tab = saved.tab
+  return restored
+}
+
+function serializeWindowState() {
+  const pageEl = $(`.el-pages .page[data-page="${state.currentPage}"]`)
+  const goalText = $("#goal-text")
+  const activeSettingsTab = $(".el-settings-tab.is-active")?.dataset?.settingsTab || "models"
+  return {
+    page: state.currentPage,
+    historyQuery: state.query,
+    historyFilter: state.filter,
+    selectedKey: state.selectedKey || null,
+    historySelectMode: Boolean(state.historySelectMode),
+    historySelected: [...state.historySelected],
+    pageScrollTop: Number(pageEl?.scrollTop || 0),
+    goalDirty: Boolean(state.goalDirty),
+    goalDraft: state.goalDirty && goalText ? String(goalText.value || "") : null,
+    dictSelectedId: state.dictUi.selectedId || null,
+    learningTab: state.learning.tab || "cards",
+    learningSession: serializeLearningSession(),
+    settingsTab: activeSettingsTab,
+    modelProviderId: state.modelUi.selectedProviderId || null,
+  }
+}
+
+function applyRestoredUiState(raw) {
+  if (!raw || typeof raw !== "object") return null
+  if (typeof raw.historyQuery === "string" && raw.historyQuery.length <= 200) {
+    state.query = raw.historyQuery
+    const input = $("#history-search")
+    if (input) input.value = raw.historyQuery
+  }
+  if (["all", "word", "phrase", "sentence"].includes(raw.historyFilter)) state.filter = raw.historyFilter
+  if (typeof raw.selectedKey === "string" && raw.selectedKey) state.selectedKey = raw.selectedKey
+  if (raw.historySelectMode) {
+    state.historySelectMode = true
+    state.historySelected = new Set(
+      Array.isArray(raw.historySelected) ? raw.historySelected.filter((key) => typeof key === "string").slice(0, 2000) : [],
+    )
+  }
+  if (raw.goalDirty && typeof raw.goalDraft === "string") state.pendingGoalDraft = raw.goalDraft.slice(0, 1000)
+  if (raw.learningSession && typeof raw.learningSession === "object" && !Array.isArray(raw.learningSession)) {
+    state.pendingLearningSession = raw.learningSession
+  }
+  if (typeof raw.dictSelectedId === "string") state.dictUi.selectedId = raw.dictSelectedId
+  if (["cards", "practice", "mistakes"].includes(raw.learningTab)) state.learning.tab = raw.learningTab
+  if (typeof raw.modelProviderId === "string") state.modelUi.selectedProviderId = raw.modelProviderId
+  const page = ["history", "learning", "goal", "dictionary", "pairing", "settings"].includes(raw.page)
+    ? raw.page
+    : "history"
+  return {
+    page,
+    scrollTop: Math.max(0, Number(raw.pageScrollTop) || 0),
+    settingsTab: ["models", "data", "about"].includes(raw.settingsTab) ? raw.settingsTab : "models",
+  }
+}
+
+function wireWindowStateHandoff() {
+  api.onWindowPrepareClose?.(() => {
+    api.submitWindowState?.(serializeWindowState())
+  })
+}
+
 function showPage(page) {
   closeAllContextMenus()
   if (page !== "history" && state.historySelectMode) {
@@ -2446,13 +2651,45 @@ function showPage(page) {
   }
   if (page === "goal") loadGoal(false)
   if (page === "dictionary") loadDictionary(false)
-  if (page === "learning") openLearning()
+  if (page === "learning") {
+    void api.speechWarm?.().catch(() => {})
+    openLearning()
+  }
   if (page === "pairing") refreshPairing()
   if (page === "settings") {
     refreshLegacyDetect()
     refreshModels()
   }
+  syncPolling()
 }
+
+function stopPolling() {
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function syncPolling(delay = POLL_INTERVAL_MS) {
+  stopPolling()
+  if (!state.bootstrap || document.hidden) return
+  const page = state.currentPage
+  if (page !== "history" && page !== "pairing") return
+  const wait = page === "pairing" ? Math.min(delay, 4000) : delay
+  pollTimer = setTimeout(async () => {
+    pollTimer = null
+    if (!document.hidden) {
+      if (state.currentPage === "history") {
+        await refreshHistory({ silent: true, reason: "poll" }).catch(() => undefined)
+      } else if (state.currentPage === "pairing") {
+        await refreshPairing({ withProxy: false }).catch(() => undefined)
+      }
+    }
+    syncPolling(state.currentPage === "pairing" ? 4000 : POLL_INTERVAL_MS)
+  }, wait)
+}
+
+let pollTimer = null
 
 function formatBackupSize(bytes) {
   const n = Number(bytes || 0)
@@ -3901,9 +4138,12 @@ async function openLearning() {
     return
   }
   applyLearningSnapshot(res.state)
-  if (!ln.cardSessionReady) buildCardSession()
-  else lnAppendNewDueCards()
-  await lnEnsureDailyCards()
+  const restoredSession = restoreLearningSessionIfValid()
+  if (!restoredSession) {
+    if (!ln.cardSessionReady) buildCardSession()
+    else lnAppendNewDueCards()
+    await lnEnsureDailyCards()
+  }
   renderLearning()
   if (ln.tab === "practice") lnFocusSpellInput()
 }
@@ -4388,6 +4628,20 @@ async function boot() {
   initAutoHideScrollbars()
   wireEvents()
   wireLearning()
+  wireWindowStateHandoff()
+  $("#page-history")?.addEventListener(
+    "scroll",
+    (event) => {
+      const page = event.currentTarget
+      if (!(page instanceof HTMLElement) || state.currentPage !== "history") return
+      if (page.scrollTop + page.clientHeight >= page.scrollHeight - 200) loadMoreHistoryRows()
+    },
+    { passive: true },
+  )
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopPolling()
+    else syncPolling()
+  })
   api.onHistoryChanged?.(() => {
     if (state.currentPage === "history") {
       refreshHistory({ silent: true, reason: "bridge" })
@@ -4395,18 +4649,6 @@ async function boot() {
       state.historyStale = true
     }
   })
-  setInterval(() => {
-    if (document.hidden) return
-    if (state.currentPage === "history") refreshHistory({ silent: true, reason: "poll" })
-    else if (state.currentPage === "pairing") {
-      refreshPairing({ withProxy: false }).catch(() => undefined)
-    }
-  }, POLL_INTERVAL_MS)
-
-  setInterval(() => {
-    if (document.hidden || state.currentPage !== "pairing") return
-    refreshPairing({ withProxy: false }).catch(() => undefined)
-  }, 4000)
 
   const bootstrap = await api.bootstrap()
   state.bootstrap = bootstrap
@@ -4423,6 +4665,7 @@ async function boot() {
   if (electronEl) electronEl.textContent = bootstrap.electron || "—"
   const nodeEl = $("#about-node")
   if (nodeEl) nodeEl.textContent = bootstrap.node || "—"
+  const restored = applyRestoredUiState(bootstrap.uiState)
 
   await refreshLegacyDetect()
   await refreshHistory({ silent: false, reason: "boot" })
@@ -4480,6 +4723,21 @@ async function boot() {
       // ignore
     }
   }
+  if (restored) {
+    if (restored.page !== "history") showPage(restored.page)
+    if (restored.page === "settings" && restored.settingsTab !== "models") {
+      $(`.el-settings-tab[data-settings-tab="${restored.settingsTab}"]`)?.click()
+    }
+    if (restored.scrollTop > 0) {
+      const pageEl = $(`.el-pages .page[data-page="${restored.page}"]`)
+      if (pageEl) {
+        requestAnimationFrame(() => {
+          pageEl.scrollTop = restored.scrollTop
+        })
+      }
+    }
+  }
+  syncPolling()
 }
 
 boot().catch((error) => {

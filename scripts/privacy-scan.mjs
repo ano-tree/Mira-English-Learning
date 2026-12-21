@@ -38,7 +38,7 @@ const SECRET_PATTERNS = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/,
   /\b[a-f0-9]{32}\b/i,
 ]
-const BINARY_EXT = /\.(png|ico|jpg|jpeg|gif|woff2?|ttf|otf|pdf|zip|exe|dll|pak|bin|dat|node)$/i
+const BINARY_EXT = /\.(png|ico|jpg|jpeg|gif|woff2?|ttf|otf|pdf|zip|exe|dll|pak|bin|dat|node|sfx)$/i
 const isTestFile = (rel) => /(^|\/)(test|tests)\//i.test(rel) || /\.test\.[cm]?[jt]sx?$/i.test(rel)
 
 const issues = []

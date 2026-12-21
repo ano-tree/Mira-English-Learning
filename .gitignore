@@ -16,9 +16,9 @@ prototypes/
 apps/desktop/spike/
 AGENTS.md
 plan.md
-tools/e2e/m6-ui-check.mjs
-tools/e2e/a12-ui-check.mjs
-tools/e2e/m7-ui-check.mjs
+tools/e2e/
+软件瘦身计划.md
+软件瘦身验收报告.md
 
 # Python
 __pycache__/

@@ -41,6 +41,35 @@ function copyDir(src, dest, filter) {
   })
 }
 
+const KEEP_LOCALES = new Set(["zh-CN.pak", "en-US.pak", "es.pak", "fr.pak", "pt-BR.pak", "pt-PT.pak"])
+const OPTIONAL_RUNTIME_FILES = ["vk_swiftshader.dll", "vk_swiftshader_icd.json", "vulkan-1.dll", "dxcompiler.dll"]
+
+function pruneElectronRuntime(productDir) {
+  const localesDir = path.join(productDir, "locales")
+  if (fs.existsSync(localesDir)) {
+    for (const name of fs.readdirSync(localesDir)) {
+      if (!KEEP_LOCALES.has(name)) fs.rmSync(path.join(localesDir, name), { force: true })
+    }
+  }
+  for (const name of OPTIONAL_RUNTIME_FILES) {
+    const file = path.join(productDir, name)
+    if (fs.existsSync(file)) fs.rmSync(file, { force: true })
+  }
+}
+
+function appendFileToFd(fd, file) {
+  const source = fs.openSync(file, "r")
+  const buffer = Buffer.allocUnsafe(4 * 1024 * 1024)
+  try {
+    let bytes
+    while ((bytes = fs.readSync(source, buffer, 0, buffer.length, null)) > 0) {
+      fs.writeSync(fd, buffer, 0, bytes)
+    }
+  } finally {
+    fs.closeSync(source)
+  }
+}
+
 function writeFile(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content, "utf8")
@@ -68,6 +97,9 @@ async function main() {
   if (fs.existsSync(productDir)) fs.rmSync(productDir, { recursive: true, force: true })
   console.log(`[package] copying Electron runtime -> ${productDir}`)
   copyDir(electronDist, productDir)
+  pruneElectronRuntime(productDir)
+  const sevenZip = path.join(REPO, "apps", "desktop", "node_modules", "7zip-bin", "win", "x64", "7za.exe")
+  const sfxModule = path.join(REPO, "scripts", "vendor", "7zsd_All_x64.sfx")
 
   const defaultAppAsar = path.join(productDir, "resources", "default_app.asar")
   if (fs.existsSync(defaultAppAsar)) fs.rmSync(defaultAppAsar, { force: true })
@@ -131,96 +163,71 @@ async function main() {
     }
   }
 
-  // Zip the portable folder (root folder included).
+  // Zip the portable folder (root folder included); 7za gives better compression than ZipFile.
   if (fs.existsSync(zipPath)) fs.rmSync(zipPath, { force: true })
   console.log(`[package] creating ${zipPath}`)
-  powershell(
-    `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory(${psQuote(productDir)}, ${psQuote(zipPath)}, [System.IO.Compression.CompressionLevel]::Optimal, $true)`,
-  )
+  if (fs.existsSync(sevenZip)) {
+    execFileSync(sevenZip, ["a", "-tzip", "-mx=7", "-mm=Deflate", "-mfb=128", "-mpass=5", zipPath, productDirName], {
+      cwd: outDir,
+      stdio: "ignore",
+      timeout: 600000,
+    })
+  } else {
+    powershell(
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory(${psQuote(productDir)}, ${psQuote(zipPath)}, [System.IO.Compression.CompressionLevel]::Optimal, $true)`,
+    )
+  }
 
   let installerBuilt = false
   let installerError = ""
-  if (withInstaller) {
-    // IExpress fails when SED/source/target paths contain spaces, so stage in the temp dir.
-    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "el-iexpress-"))
-    const tempExe = path.join(os.tmpdir(), `el-setup-${Date.now()}.exe`)
-    if (fs.existsSync(tempExe)) fs.rmSync(tempExe, { force: true })
-    fs.copyFileSync(zipPath, path.join(stageDir, zipName))
-    fs.copyFileSync(path.join(REPO, "scripts", "install-windows.ps1"), path.join(stageDir, "install.ps1"))
-    writeFile(
-      path.join(stageDir, "setup.cmd"),
-      `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -ZipPath "%~dp0${zipName}"\r\n`,
-    )
-    const sedPath = path.join(stageDir, "package.sed")
-    if (fs.existsSync(setupExePath)) fs.rmSync(setupExePath, { force: true })
-    writeFile(
-      sedPath,
-      `[Version]
-Class=IEXPRESS
-SEDVersion=3
-[Options]
-PackagePurpose=InstallApp
-ShowInstallProgramWindow=0
-HideExtractAnimation=1
-UseLongFileName=1
-InsideCompressed=0
-CAB_FixedSize=0
-CAB_ResvCodeSigning=0
-RebootMode=N
-InstallPrompt=%InstallPrompt%
-DisplayLicense=%DisplayLicense%
-FinishMessage=%FinishMessage%
-TargetName=%TargetName%
-FriendlyName=%FriendlyName%
-AppLaunched=%AppLaunched%
-PostInstallCmd=%PostInstallCmd%
-AdminQuietInstCmd=%AdminQuietInstCmd%
-UserQuietInstCmd=%UserQuietInstCmd%
-SourceFiles=SourceFiles
-[Strings]
-InstallPrompt=
-DisplayLicense=
-FinishMessage=
-TargetName=${tempExe}
-FriendlyName=Mira Setup ${version}
-AppLaunched=cmd /c setup.cmd
-PostInstallCmd=<None>
-AdminQuietInstCmd=
-UserQuietInstCmd=
-[SourceFiles]
-SourceFiles0=${stageDir}\\
-[SourceFiles0]
-setup.cmd=
-install.ps1=
-${zipName}=
-`,
-    )
-    console.log(`[package] building installer -> ${setupExePath}`)
-    let iexpressError = ""
+  const installerFormat = fs.existsSync(sevenZip) && fs.existsSync(sfxModule) ? "7z-sfx" : "none"
+  if (withInstaller && installerFormat === "7z-sfx") {
+    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "el-sfx-"))
+    const archivePath = path.join(stageDir, "payload.7z")
     try {
-      execFileSync("iexpress.exe", ["/N", "/Q", sedPath], { cwd: stageDir, stdio: "ignore", timeout: 300000 })
+      fs.cpSync(productDir, path.join(stageDir, productDirName), { recursive: true })
+      fs.copyFileSync(path.join(REPO, "scripts", "install-windows.ps1"), path.join(stageDir, "install.ps1"))
+      writeFile(
+        path.join(stageDir, "setup.cmd"),
+        `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -SourceDir "%~dp0${productDirName}"\r\n`,
+      )
+      console.log("[package] compressing installer payload (7z LZMA2) ...")
+      execFileSync(
+        sevenZip,
+        ["a", "-t7z", "-m0=lzma2", "-mx=9", "-md=64m", "-mfb=273", "-ms=on", "-mmt=on", "-bsp0", archivePath, "*"],
+        { cwd: stageDir, stdio: "ignore", timeout: 600000 },
+      )
+      if (fs.existsSync(setupExePath)) fs.rmSync(setupExePath, { force: true })
+      console.log(`[package] building installer -> ${setupExePath}`)
+      const fd = fs.openSync(setupExePath, "w")
+      try {
+        appendFileToFd(fd, sfxModule)
+        const config = [
+          ";!@Install@!UTF-8!",
+          'Title="Mira Setup"',
+          'GUIMode="2"',
+          'OverwriteMode="2"',
+          'ExtractTitle="Installing Mira"',
+          'RunProgram="setup.cmd"',
+          ";!@InstallEnd@!",
+          "",
+        ].join("\r\n")
+        fs.writeSync(fd, Buffer.from(config, "utf8"))
+        appendFileToFd(fd, archivePath)
+      } finally {
+        fs.closeSync(fd)
+      }
+      installerBuilt = fs.existsSync(setupExePath) && fs.statSync(setupExePath).size > 10 * 1024 * 1024
+      if (!installerBuilt) installerError = "7z-sfx installer was not created correctly"
     } catch (error) {
-      iexpressError = error instanceof Error ? error.message : String(error)
+      installerError = error instanceof Error ? error.message : String(error)
+      console.warn(`[package] installer build failed: ${installerError}`)
+    } finally {
+      try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch {}
     }
-    // iexpress.exe is a GUI-subsystem helper that can exit before the output exe is flushed.
-    const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
-    for (let i = 0; i < 480; i += 1) {
-      if (fs.existsSync(tempExe) && fs.statSync(tempExe).size > 0) break
-      Atomics.wait(sleepBuffer, 0, 0, 250)
-    }
-    if (fs.existsSync(tempExe) && fs.statSync(tempExe).size > 0) {
-      fs.copyFileSync(tempExe, setupExePath)
-      installerBuilt = true
-    } else {
-      installerError = iexpressError || "iexpress did not create the setup exe"
-      console.warn(`[package] installer build skipped: ${installerError}`)
-    }
-    try {
-      fs.rmSync(stageDir, { recursive: true, force: true })
-      fs.rmSync(tempExe, { force: true })
-    } catch {
-      // ignore staging cleanup failure
-    }
+  } else if (withInstaller) {
+    installerError = "7zip-bin or 7zsd_All_x64.sfx missing; run npm install in apps/desktop"
+    console.warn(`[package] installer build skipped: ${installerError}`)
   }
 
   const result = {
@@ -235,6 +242,7 @@ ${zipName}=
     installerBuilt,
     setupExePath: installerBuilt ? setupExePath : null,
     setupExeBytes: installerBuilt && fs.existsSync(setupExePath) ? fs.statSync(setupExePath).size : 0,
+    installerFormat,
     installerError: installerError || undefined,
   }
   console.log(JSON.stringify(result, null, 2))

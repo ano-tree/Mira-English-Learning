@@ -1,6 +1,6 @@
 {
   "name": "mira-desktop",
-  "version": "1.00.0",
+  "version": "1.00.1",
   "private": true,
   "type": "module",
   "description": "Mira standalone desktop vocabulary and learning app (Electron).",
@@ -13,6 +13,7 @@
     "spike": "electron spike/main.cjs"
   },
   "devDependencies": {
+    "7zip-bin": "^5.2.0",
     "electron": "45.8.2"
   }
 }

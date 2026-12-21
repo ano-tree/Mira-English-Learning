@@ -30,7 +30,13 @@ contextBridge.exposeInMainWorld("englishLearning", {
     if (typeof callback !== "function") return
     ipcRenderer.on("history:changed", (_event, payload) => callback(payload || {}))
   },
+  onWindowPrepareClose: (callback) => {
+    if (typeof callback !== "function") return
+    ipcRenderer.on("window:prepare-close", () => callback())
+  },
+  submitWindowState: (state) => ipcRenderer.send("window:state", state),
   speak: (text) => ipcRenderer.invoke("speech:speak", text),
+  speechWarm: () => ipcRenderer.invoke("speech:warm"),
   learningState: () => ipcRenderer.invoke("learning:state"),
   learningGenerate: () => ipcRenderer.invoke("learning:generate"),
   learningReview: (input) => ipcRenderer.invoke("learning:review", input),

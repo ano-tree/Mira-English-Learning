@@ -1,13 +1,56 @@
 import electron from "electron"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, safeStorage, shell } = electron
+const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, safeStorage, screen, shell } = electron
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const loadCore = (name) => import(pathToFileURL(path.join(HERE, "core", name)).href)
 const DEFAULT_BRIDGE_PORT = 37821
+
+// The UI is local-only paper-style markup; trim Chromium services this app never uses.
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch("disable-background-networking")
+app.commandLine.appendSwitch("disable-component-update")
+app.commandLine.appendSwitch("disable-domain-reliability")
+app.commandLine.appendSwitch("disable-sync")
+app.commandLine.appendSwitch("metrics-recording-only")
+app.commandLine.appendSwitch("no-pings")
+app.commandLine.appendSwitch(
+  "disable-features",
+  "Spellcheck,Translate,MediaRouter,OptimizationHints,InterestFeedContentSuggestions,AutofillServerCommunication",
+)
+
+// safeStorage keys live in Chromium's userData "Local State". Keep the profile path stable and
+// independent of the package name so renaming the app never breaks previously encrypted API keys.
+function prepareStableUserData() {
+  try {
+    const appData = process.env.APPDATA?.trim() || path.join(os.homedir(), "AppData", "Roaming")
+    const canonical = path.join(appData, "mira-desktop")
+    const legacyProfileDirs = ["english-learning-desktop", "Electron", "mira-desktop"].map((name) =>
+      path.join(appData, name),
+    )
+    const canonicalState = path.join(canonical, "Local State")
+    if (!fs.existsSync(canonicalState)) {
+      const candidate = legacyProfileDirs
+        .map((dir) => ({ dir, file: path.join(dir, "Local State") }))
+        .filter((item) => fs.existsSync(item.file))
+        .sort((a, b) => fs.statSync(b.file).mtimeMs - fs.statSync(a.file).mtimeMs)[0]
+      fs.mkdirSync(canonical, { recursive: true })
+      if (candidate) fs.copyFileSync(candidate.file, canonicalState)
+    } else {
+      fs.mkdirSync(canonical, { recursive: true })
+    }
+    app.setPath("userData", canonical)
+    return { canonical, legacyProfileDirs, error: "" }
+  } catch (error) {
+    return { canonical: "", legacyProfileDirs: [], error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+const stableProfile = prepareStableUserData()
 
 let paths
 let logger
@@ -29,6 +72,7 @@ let pairingRotateInFlight = false
 let dictionaryImportInFlight = false
 let learningGenerateInFlight = false
 let speechService = null
+let speechStarting = null
 let tray = null
 let isQuitting = false
 let runtimeVersion = ""
@@ -38,6 +82,13 @@ let dataRestoreInFlight = false
 let bridgeActivity = createEmptyBridgeActivity()
 let shutdownComplete = false
 let shuttingDown = false
+let pendingUiState = null
+let savedUiState = null
+let savedWindowBounds = null
+let windowHiding = null
+let windowCreating = null
+let stateWaiter = null
+let reconcileProviderKeysImpl = null
 
 function sessionMarkerFile() {
   return path.join(paths.dataDir, "running.lock")
@@ -81,15 +132,123 @@ function removeSessionMarker() {
   }
 }
 
-function showMainWindow() {
-  if (!mainWindow) return
+function sanitizeUiState(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   try {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
+    const text = JSON.stringify(raw)
+    if (!text || text.length > 500_000) return null
+    return JSON.parse(text)
   } catch {
-    // ignore window focus failures
+    return null
   }
+}
+
+function takePendingUiState() {
+  const value = pendingUiState
+  pendingUiState = null
+  return value
+}
+
+function requestRendererUiState(win) {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = null
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (stateWaiter === waiter) stateWaiter = null
+      resolve(sanitizeUiState(value))
+    }
+    const waiter = (value) => finish(value)
+    stateWaiter = waiter
+    timer = setTimeout(() => finish(null), 350)
+    try {
+      win.webContents.send("window:prepare-close")
+    } catch {
+      finish(null)
+    }
+  })
+}
+
+function validWindowBounds(bounds) {
+  if (!bounds || typeof bounds !== "object") return null
+  const width = Math.max(1180, Math.round(Number(bounds.width) || 0))
+  const height = Math.max(760, Math.round(Number(bounds.height) || 0))
+  const x = Math.round(Number(bounds.x))
+  const y = Math.round(Number(bounds.y))
+  if (!Number.isFinite(x) || !Number.isFinite(y) || width < 1180 || height < 760) return { width, height }
+  try {
+    const rect = { x, y, width, height }
+    const visible = screen.getAllDisplays().some((display) => {
+      const area = display.workArea
+      const overlapX = Math.max(0, Math.min(rect.x + rect.width, area.x + area.width) - Math.max(rect.x, area.x))
+      const overlapY = Math.max(0, Math.min(rect.y + rect.height, area.y + area.height) - Math.max(rect.y, area.y))
+      return overlapX >= 120 && overlapY >= 80
+    })
+    return visible ? rect : { width, height }
+  } catch {
+    return { width, height }
+  }
+}
+
+async function hideToTray() {
+  if (windowHiding) return windowHiding
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  windowHiding = (async () => {
+    try {
+      try {
+        savedWindowBounds = validWindowBounds(win.getBounds())
+      } catch {
+        // keep previous bounds
+      }
+      const uiState = await requestRendererUiState(win)
+      if (uiState) savedUiState = uiState
+      try {
+        speechService?.stop?.()
+      } catch {
+        // ignore speech stop failure
+      }
+      if (!win.isDestroyed()) win.destroy()
+    } finally {
+      windowHiding = null
+    }
+  })()
+  return windowHiding
+}
+
+async function showMainWindow() {
+  if (windowHiding) await windowHiding.catch(() => undefined)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    } catch {
+      // ignore window focus failures
+    }
+    return
+  }
+  if (windowCreating) {
+    await windowCreating.catch(() => undefined)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.show()
+        mainWindow.focus()
+      } catch {
+        // ignore
+      }
+    }
+    return
+  }
+  const restoreState = savedUiState
+  savedUiState = null
+  windowCreating = createMainWindow({ restoreState, bounds: savedWindowBounds }).finally(() => {
+    windowCreating = null
+  })
+  await windowCreating
 }
 
 function bridgeStatusText() {
@@ -103,7 +262,7 @@ function updateTrayMenu() {
   try {
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: "打开 Mira", click: () => showMainWindow() },
+        { label: "打开 Mira", click: () => { void showMainWindow() } },
         { label: bridgeStatusText(), enabled: false },
         { type: "separator" },
         {
@@ -130,8 +289,8 @@ function createTray() {
     }
     tray = new Tray(iconPath)
     tray.setToolTip(`Mira${runtimeVersion ? ` v${runtimeVersion}` : ""}`)
-    tray.on("click", () => showMainWindow())
-    tray.on("double-click", () => showMainWindow())
+    tray.on("click", () => { void showMainWindow() })
+    tray.on("double-click", () => { void showMainWindow() })
     updateTrayMenu()
   } catch (error) {
     tray = null
@@ -289,6 +448,10 @@ function opError(error, fallbackMessage = "操作失败，请稍后重试。") {
   return { ok: false, code: "UNEXPECTED", message: error instanceof Error ? error.message : fallbackMessage }
 }
 
+async function reconcileProviderKeys() {
+  return reconcileProviderKeysImpl ? reconcileProviderKeysImpl() : 0
+}
+
 async function dictionaryReport() {
   return core.dictionaryRegistry.buildDictionaryReport({
     database,
@@ -334,10 +497,12 @@ async function restartBridgeForDictionary(nextPath, reason) {
   return { running: Boolean(bridgeHandle), port: bridgeHandle?.port ?? null, dictionaryAvailable: bridgeHandle?.dictionaryAvailable ?? false, error: bridgeError }
 }
 
-async function createMainWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 880,
+async function createMainWindow(options = {}) {
+  const bounds = validWindowBounds(options.bounds)
+  pendingUiState = sanitizeUiState(options.restoreState) || null
+  const windowOptions = {
+    width: bounds?.width || 1360,
+    height: bounds?.height || 880,
     minWidth: 1180,
     minHeight: 760,
     show: false,
@@ -350,26 +515,34 @@ async function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
     },
-  })
+  }
+  if (bounds?.x !== undefined && bounds?.y !== undefined) {
+    windowOptions.x = bounds.x
+    windowOptions.y = bounds.y
+  }
+  const win = new BrowserWindow(windowOptions)
+  mainWindow = win
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
-  mainWindow.webContents.on("will-navigate", (event) => event.preventDefault())
-  mainWindow.once("ready-to-show", () => {
-    mainWindow?.show()
-    mainWindow?.focus()
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  win.webContents.on("will-navigate", (event) => event.preventDefault())
+  win.once("ready-to-show", () => {
+    if (mainWindow !== win || win.isDestroyed()) return
+    win.show()
+    win.focus()
   })
-  mainWindow.on("close", (event) => {
+  win.on("close", (event) => {
     if (!isQuitting && tray) {
       event.preventDefault()
-      mainWindow?.hide()
+      void hideToTray()
     }
   })
-  mainWindow.on("closed", () => {
-    mainWindow = null
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null
   })
 
-  await mainWindow.loadFile(path.join(HERE, "renderer", "index.html"))
+  await win.loadFile(path.join(HERE, "renderer", "index.html"))
 }
 
 function registerIpc() {
@@ -387,6 +560,10 @@ function registerIpc() {
   const { getGoal, saveGoal } = core.goal
   const providers = core.providers
 
+  ipcMain.on("window:state", (_event, rawState) => {
+    stateWaiter?.(rawState)
+  })
+
   ipcMain.handle("app:bootstrap", async () => ({
     version: APP_VERSION,
     electron: process.versions.electron,
@@ -400,6 +577,7 @@ function registerIpc() {
     autoStart: getAutoStartEnabled(),
     trayAvailable: Boolean(tray),
     packaged: app.isPackaged,
+    uiState: takePendingUiState(),
     bridge: {
       running: Boolean(bridgeHandle),
       port: bridgeHandle?.port ?? null,
@@ -653,6 +831,14 @@ function registerIpc() {
       databaseClosed = false
       logger.info("database restore step", { step: "restart-bridge" })
       const bridge = await restartBridgeForDictionary(activeDictionaryPath, "data-restore")
+      try {
+        const reconciled = await reconcileProviderKeys()
+        if (reconciled > 0) logger.info("provider keys reconciled after restore", { changed: reconciled })
+      } catch (error) {
+        logger.warn("provider key reconciliation failed after restore", {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
       updateTrayMenu()
       logger.info("database restored", {
         backup: rawName,
@@ -700,10 +886,42 @@ function registerIpc() {
 
   // ---------------- Speech ----------------
 
+  async function ensureSpeechService() {
+    if (speechService) return speechService
+    if (!speechStarting) {
+      speechStarting = loadCore("speech.ts")
+        .then((speechModule) => {
+          if (!speechService) speechService = new speechModule.SpeechService({ logger })
+          return speechService
+        })
+        .finally(() => {
+          speechStarting = null
+        })
+    }
+    return speechStarting
+  }
+
+  ipcMain.handle("speech:warm", async () => {
+    try {
+      const service = await ensureSpeechService()
+      service?.warm()
+      return { ok: true }
+    } catch (error) {
+      logger?.warn("speech warm failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, message: "Audio unavailable." }
+    }
+  })
+
   ipcMain.handle("speech:speak", async (_event, text) => {
     if (typeof text !== "string") return { ok: false, code: "INVALID_TEXT", message: "Audio unavailable." }
-    if (!speechService) return { ok: false, code: "UNAVAILABLE", message: "Audio unavailable." }
-    return speechService.speak(text)
+    try {
+      const service = await ensureSpeechService()
+      if (!service) return { ok: false, code: "UNAVAILABLE", message: "Audio unavailable." }
+      return await service.speak(text)
+    } catch (error) {
+      logger?.warn("speech speak failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "SPEECH_UNAVAILABLE", message: "Audio unavailable." }
+    }
   })
 
   // ---------------- Learning ----------------
@@ -1018,7 +1236,25 @@ function registerIpc() {
 
   // ---------------- Model settings ----------------
 
-  ipcMain.handle("models:state", async () => database.read((db) => providers.getModelSettingsState(db)))
+  ipcMain.handle("models:state", async () => {
+    const state = await database.read((db) => providers.getModelSettingsState(db))
+    for (const provider of state.providers) {
+      if (!provider.hasKey) {
+        provider.keyState = "none"
+        continue
+      }
+      try {
+        const key = await secretStore.get(provider.id)
+        provider.keyState = key ? "saved" : "none"
+      } catch {
+        provider.keyState = "unreadable"
+        provider.lastTestStatus = null
+        provider.lastTestError = null
+        provider.lastTestAt = null
+      }
+    }
+    return state
+  })
 
   ipcMain.handle("providers:create-preset", async (_event, presetKey) => {
     if (typeof presetKey !== "string") return { ok: false, code: "INVALID_PRESET", message: "未知的预置供应商。" }
@@ -1125,6 +1361,9 @@ function registerIpc() {
       const key = await secretStore.get(id)
       return { ok: true, key: key ?? "" }
     } catch (error) {
+      if (error && typeof error === "object" && error.code === "DECRYPT_FAILED") {
+        return { ok: false, code: "KEY_UNREADABLE", message: "已保存的 API Key 无法解密，请点击“清除 Key”后重新填写。" }
+      }
       return opError(error, "读取 API Key 失败。")
     }
   })
@@ -1198,6 +1437,9 @@ function registerIpc() {
         testedAt,
       }
     } catch (error) {
+      if (error && typeof error === "object" && error.code === "DECRYPT_FAILED") {
+        return { ok: false, code: "KEY_UNREADABLE", message: "已保存的 API Key 无法解密，请点击“清除 Key”后重新填写。" }
+      }
       return opError(error, "测试连接失败。")
     }
   })
@@ -1283,11 +1525,11 @@ async function boot() {
     loadCore("providers.ts"),
     loadCore("ai-adapter.ts"),
     loadCore("secrets.ts"),
+    loadCore("key-migration.ts"),
     loadCore("port-check.ts"),
     loadCore("ai-runtime.ts"),
     loadCore("system-proxy.ts"),
     loadCore("learning.ts"),
-    loadCore("speech.ts"),
   ])
   const [
     pathsModule,
@@ -1304,11 +1546,11 @@ async function boot() {
     providersModule,
     aiAdapterModule,
     secretsModule,
+    keyMigrationModule,
     portCheckModule,
     aiRuntimeModule,
     systemProxyModule,
     learningModule,
-    speechModule,
   ] = modules
 
   paths = pathsModule.ensureAppPaths()
@@ -1344,15 +1586,70 @@ async function boot() {
   writeSessionMarker()
 
   database = new dbModule.LocalDatabase(paths.dbPath)
-  secretStore = new secretsModule.EncryptedSecretStore(path.join(paths.dataDir, "secrets", "ai-keys.json"), {
+  const secretFile = path.join(paths.dataDir, "secrets", "ai-keys.json")
+  const secretCrypto = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
     decrypt: (encrypted) => safeStorage.decryptString(Buffer.from(encrypted, "base64")),
-  })
+  }
+  secretStore = new secretsModule.EncryptedSecretStore(secretFile, secretCrypto)
   if (!secretStore.isAvailable()) logger.warn("OS secure storage is not available; API keys cannot be saved")
+  if (stableProfile.error) logger.warn("stable user data profile fallback", { error: stableProfile.error })
+  reconcileProviderKeysImpl = async () => {
+    if (!secretStore.isAvailable()) return 0
+    const rows = await database.read(
+      (db) =>
+        db.prepare("SELECT id, has_key FROM ai_providers").all(),
+    )
+    let changed = 0
+    for (const row of rows) {
+      const id = String(row.id)
+      let usable = false
+      try {
+        if (await secretStore.has(id)) {
+          const key = await secretStore.get(id)
+          usable = Boolean(key && key.trim())
+        }
+      } catch {
+        usable = false
+      }
+      const current = Number(row.has_key) === 1
+      if (usable !== current) {
+        await database.write((db) => providersModule.setProviderHasKey(db, id, usable))
+        changed += 1
+      }
+    }
+    return changed
+  }
+  if (secretStore.isAvailable()) {
+    try {
+      const migration = keyMigrationModule.migrateSecretFile({
+        filePath: secretFile,
+        crypto: { encrypt: secretCrypto.encrypt, decrypt: secretCrypto.decrypt },
+        legacyProfileDirs: stableProfile.legacyProfileDirs.filter((dir) => dir !== stableProfile.canonical),
+        backupsDir: paths.backupsDir,
+        logger,
+      })
+      if (migration.changed) {
+        logger.info("secret keys migrated", {
+          migrated: migration.migrated.length,
+          unreadable: migration.unreadable.length,
+          backup: Boolean(migration.backupPath),
+        })
+      }
+    } catch (error) {
+      logger.warn("secret migration failed", { error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  try {
+    const reconciled = await reconcileProviderKeysImpl()
+    if (reconciled > 0) logger.info("provider key status reconciled", { changed: reconciled })
+  } catch (error) {
+    logger.warn("provider key reconciliation failed", { error: error instanceof Error ? error.message : String(error) })
+  }
 
-  speechService = new speechModule.SpeechService({ logger })
-  speechService.warm()
+  // Speech helper is started lazily on first use (or when Learning opens) and exits when idle.
+  speechService = null
 
   systemProxy = new systemProxyModule.SystemProxyService(new systemProxyModule.WindowsProxyBackend(), {
     backup: backupProxyOverride,
@@ -1449,10 +1746,10 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on("second-instance", () => {
-    showMainWindow()
+    void showMainWindow()
   })
   app.on("activate", () => {
-    showMainWindow()
+    void showMainWindow()
   })
 
   app.whenReady().then(boot).catch((error) => {

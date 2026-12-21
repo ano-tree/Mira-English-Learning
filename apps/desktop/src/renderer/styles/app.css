@@ -1970,6 +1970,25 @@ body.tpl-b2 .el-dict-manage .el-import-status {
 }
 
 /* Add-dictionary card */
+body.tpl-b2 .dict-empty-state {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+body.tpl-b2 .dict-empty-state b {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 600;
+}
 body.tpl-b2 .dict-card-add {
   display: flex;
   flex-direction: column;
@@ -2182,6 +2201,10 @@ body.tpl-b2 .el-select-status:empty {
 }
 body.tpl-b2 .history-list .history-row {
   position: relative;
+}
+body.tpl-b2 .history-list .history-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 body.tpl-b2 .history-list .history-row.is-check-mode {
   padding-left: 38px;

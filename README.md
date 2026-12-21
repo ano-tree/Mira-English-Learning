@@ -4,9 +4,9 @@
 
 界面采用 Quiet Folio（静页本）纸页风格，数据保存在你自己的电脑里。
 
-**当前版本：v1.00.0** · [MIT License](LICENSE)
+**当前版本：v1.00.1** · [MIT License](LICENSE)
 
-**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.00.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-Setup-1.00.0.exe) · [Mira-v1.00.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-v1.00.0-win-x64.zip) · [更新说明](#更新说明)
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.00.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-Setup-1.00.1.exe) · [Mira-v1.00.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-v1.00.1-win-x64.zip) · [更新说明](#更新说明)
 
 ---
 
@@ -107,9 +107,9 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式一：使用安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.00.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-Setup-1.00.0.exe)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.00.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-Setup-1.00.1.exe)（或使用你已有的同名文件）：
 
-1. 双击 `Mira-Setup-1.00.0.exe`。
+1. 双击 `Mira-Setup-1.00.1.exe`。
 2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
 3. 安装程序会自动把 Mira 解压安装到 `%LOCALAPPDATA%\Programs\Mira`，并在**桌面**和**开始菜单**创建 **Mira** 快捷方式。
 4. 安装完成后会自动启动 Mira。之后双击桌面的 **Mira** 图标即可打开。
@@ -118,7 +118,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式二：使用便携版压缩包
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.00.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.0/Mira-v1.00.0-win-x64.zip)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.00.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-v1.00.1-win-x64.zip)（或使用你已有的同名文件）：
 
 1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
 2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
@@ -156,9 +156,9 @@ node scripts\package-windows.mjs
 
 生成的文件位于 `dist\`：
 
-- `dist\Mira-v1.00.0-win-x64\`：便携版目录，双击里面的 `Mira.exe`
-- `dist\Mira-v1.00.0-win-x64.zip`：便携版压缩包
-- `dist\Mira-Setup-1.00.0.exe`：自解压安装包
+- `dist\Mira-v1.00.1-win-x64\`：便携版目录，双击里面的 `Mira.exe`
+- `dist\Mira-v1.00.1-win-x64.zip`：便携版压缩包
+- `dist\Mira-Setup-1.00.1.exe`：自解压安装包
 
 可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。
 
@@ -318,6 +318,16 @@ docs/                   说明文档与界面截图
 ---
 
 ## 更新说明
+
+### v1.00.1（2026-12-21）
+
+性能瘦身与问题修复版本：
+
+- **安装包与内存优化**：Windows 安装包从约 151 MiB 降至约 86 MiB；新增便携 zip 压缩优化；后台常驻内存明显下降（托盘隐藏时释放界面渲染进程），朗读 PowerShell 改为按需启动并在闲置后自动退出；History 长列表分片渲染。
+- **API Key 兼容修复**：固定 Electron 加密配置目录，不再因软件改名导致旧 Key 无法解密；自动从旧配置目录迁移并尽量恢复已保存的 API Key；无法解密的 Key 会明确提示重新填写，不再错误显示“已保存”；数据库恢复后自动校验 Key 状态。
+- **Learning 进度保持**：关闭窗口到托盘再打开时，保留 Practice 当前题目/拼写输入/已答进度、Cards 队列与翻面状态等 Learning 会话，不再从头开始。
+- **Dictionary 空状态修复**：未安装本地词典时不再显示三张空的牛津/韦氏/搭配卡片，改为清晰的“尚未添加本地词典”空状态，并保留“修改默认路径”和“添加新词典”入口。
+- 浏览器扩展保持原版本、不随此版本改动。
 
 ### v1.00.0（2026-12-21）
 

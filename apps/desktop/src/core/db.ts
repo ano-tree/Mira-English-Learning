@@ -176,6 +176,7 @@ export class LocalDatabase {
     this.db.exec("PRAGMA journal_mode = WAL;")
     this.db.exec("PRAGMA foreign_keys = ON;")
     this.db.exec("PRAGMA busy_timeout = 5000;")
+    this.db.exec("PRAGMA cache_size = -1024;")
     this.migrate()
   }
 
