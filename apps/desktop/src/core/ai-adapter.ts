@@ -118,7 +118,7 @@ export function buildEndpoint(baseUrl: string, apiFormat: ApiFormat): string {
 
 function buildHeaders(config: AiAdapterConfig, contentType: string): Record<string, string> {
   const headers: Record<string, string> = {
-    "User-Agent": config.userAgent ?? `EnglishLearning/${APP_VERSION}`,
+    "User-Agent": config.userAgent ?? `Mira/${APP_VERSION}`,
     ...config.extraHeaders,
   }
   if (contentType) headers["Content-Type"] = contentType

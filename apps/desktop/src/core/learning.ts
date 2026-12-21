@@ -3,9 +3,9 @@ import type { DatabaseSync } from "node:sqlite"
 
 import type { DictionaryHit, DictionaryLookup } from "../../../../packages/plugin/src/core/dictionary.ts"
 import { normalizeLookupKey } from "../../../../packages/plugin/src/core/dictionary.ts"
-import type { Example, Sense } from "../../../../packages/plugin/src/core/types.ts"
+import type { Example, HistoryEvent, Sense } from "../../../../packages/plugin/src/core/types.ts"
 import type { LocalDatabase } from "./db.ts"
-import { getHistorySnapshot, getSetting, readProfile, setSetting } from "./repository.ts"
+import { getHistorySnapshot, getSetting, readEvents, readProfile, setSetting } from "./repository.ts"
 
 export type LearningRating = "again" | "hard" | "good" | "easy"
 export type LearningSkill = "recognition" | "spelling"
@@ -772,14 +772,113 @@ export async function generateDailyCards(
 export interface ManualCardResult {
   created: Array<{ id: string; word: string }>
   existing: Array<{ id: string; word: string }>
-  missing: string[]
+  needsTranslation: string[]
   skipped: string[]
 }
 
+function fallbackSenses(raw: unknown, translation: unknown): Sense[] {
+  const senses: Sense[] = []
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue
+      const sense = entry as { partOfSpeech?: unknown; definitions?: unknown }
+      const definitions = Array.isArray(sense.definitions)
+        ? sense.definitions
+            .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+            .map((value) => value.trim())
+        : []
+      if (definitions.length === 0) continue
+      senses.push({
+        partOfSpeech: typeof sense.partOfSpeech === "string" ? sense.partOfSpeech.trim() : "",
+        definitions,
+      })
+    }
+  }
+  if (senses.length === 0 && typeof translation === "string" && translation.trim()) {
+    senses.push({ partOfSpeech: "", definitions: [translation.trim()] })
+  }
+  return senses
+}
+
+function fallbackExamples(raw: unknown): Example[] {
+  if (!Array.isArray(raw)) return []
+  const examples: Example[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue
+    const example = entry as { en?: unknown; zh?: unknown }
+    const en = typeof example.en === "string" ? example.en.trim() : ""
+    if (!en) continue
+    examples.push({ en, zh: typeof example.zh === "string" ? example.zh.trim() : "" })
+  }
+  return examples
+}
+
 /**
- * Creates learning cards from selected History word entries without calling AI. Cards use real
- * local dictionary snapshots (IPA / senses / examples / source label), are tagged origin=manual,
- * and never overwrite or duplicate an existing card (AI or manual) for the same normalized word.
+ * When the local dictionary has no entry for a History word/phrase, reuse the meaning that was
+ * already saved in its latest AI translation event plus the saved reading context.
+ */
+function fallbackFromHistory(
+  itemKey: string,
+  itemText: string,
+  events: HistoryEvent[],
+): { word: string; ipaUk: string; ipaUs: string; senses: Sense[]; examples: Example[] } | undefined {
+  let chosen:
+    | {
+        createdAt: string
+        word: string
+        phonetic: { uk?: unknown; us?: unknown }
+        senses: Sense[]
+        examples: Example[]
+        contextSentence: string
+      }
+    | undefined
+  let latestContext = ""
+  let latestContextAt = ""
+  for (const event of events) {
+    if (event.normalized !== itemKey) continue
+    const sentence = event.context?.sentence
+    if (typeof sentence === "string" && sentence.trim() && (!latestContextAt || event.createdAt >= latestContextAt)) {
+      latestContextAt = event.createdAt
+      latestContext = sentence.trim()
+    }
+    if (event.action !== "translate" || event.result.kind !== "translation") continue
+    const result = event.result
+    const senses = fallbackSenses(result.senses, result.translation)
+    if (senses.length === 0) continue
+    if (chosen && event.createdAt < chosen.createdAt) continue
+    const word = String(result.headword || itemText || "").trim() || itemText
+    const eventSentence = typeof event.context?.sentence === "string" ? event.context.sentence.trim() : ""
+    const examples = fallbackExamples(result.examples)
+    chosen = {
+      createdAt: event.createdAt,
+      word,
+      phonetic: result.phonetic && typeof result.phonetic === "object" ? result.phonetic : {},
+      senses,
+      examples,
+      contextSentence: eventSentence,
+    }
+  }
+  if (!chosen) return undefined
+  const examples = chosen.examples.slice(0, 4)
+  const contextSentence = chosen.contextSentence || latestContext
+  if (contextSentence && !examples.some((example) => example.en === contextSentence)) {
+    examples.push({ en: contextSentence, zh: "" })
+  }
+  return {
+    word: chosen.word,
+    ipaUk: typeof chosen.phonetic.uk === "string" ? chosen.phonetic.uk : "",
+    ipaUs: typeof chosen.phonetic.us === "string" ? chosen.phonetic.us : "",
+    senses: chosen.senses,
+    examples: examples.slice(0, 4),
+  }
+}
+
+/**
+ * Creates learning cards from selected History word/phrase entries without calling AI. Cards use
+ * real local dictionary snapshots (IPA / senses / examples / source label); when the dictionary
+ * misses, the latest AI translation already saved in History is used as the snapshot. Cards are
+ * tagged origin=manual and never overwrite or duplicate an existing card for the same normalized
+ * word/phrase.
  */
 export async function createManualCards(
   database: LocalDatabase,
@@ -795,18 +894,19 @@ export async function createManualCards(
         .slice(0, 100),
     ),
   ]
-  const result: ManualCardResult = { created: [], existing: [], missing: [], skipped: [] }
+  const result: ManualCardResult = { created: [], existing: [], needsTranslation: [], skipped: [] }
   if (keys.length === 0) return result
   const current = now()
   const day = localDay(current)
   const nowIso = current.toISOString()
-  const { snapshot, rows } = await database.read((db) => ({
+  const { snapshot, rows, events } = await database.read((db) => ({
     snapshot: getHistorySnapshot(db),
     rows: db.prepare("SELECT id, word, normalized FROM learning_cards").all() as Array<{
       id: string
       word: string
       normalized: string
     }>,
+    events: readEvents(db),
   }))
   const itemByKey = new Map(snapshot.items.map((item) => [item.key, item]))
   const existingByNormalized = new Map(
@@ -816,6 +916,7 @@ export async function createManualCards(
     id: string
     word: string
     normalized: string
+    type: LearningCardType
     ipaUk: string
     ipaUs: string
     source: string
@@ -831,7 +932,7 @@ export async function createManualCards(
       result.skipped.push(key)
       continue
     }
-    if (item.type !== "word") {
+    if (item.type !== "word" && item.type !== "phrase") {
       result.skipped.push(item.text)
       continue
     }
@@ -842,16 +943,46 @@ export async function createManualCards(
     }
     let hit: DictionaryHit | undefined
     try {
-      hit = dictionary.lookup(item.text, "word")
+      hit = dictionary.lookup(item.text, item.type)
     } catch {
       hit = undefined
     }
-    const word = String(hit?.headword || item.text || "").trim()
+    const hitUsable = Boolean(hit && Array.isArray(hit.senses) && hit.senses.length > 0)
+    let word = ""
+    let ipaUk = ""
+    let ipaUs = ""
+    let source = ""
+    let sourceLabel = ""
+    let senses: Sense[] = []
+    let examples: Example[] = []
+    if (hitUsable && hit) {
+      word = String(hit.headword || item.text || "").trim()
+      ipaUk = hit.phonetic?.uk || ""
+      ipaUs = hit.phonetic?.us || ""
+      source = String(hit.source || "")
+      sourceLabel = learningSourceLabel(hit)
+      senses = hit.senses || []
+      examples = (hit.examples || []).slice(0, 4)
+    } else {
+      const fallback = fallbackFromHistory(item.key, item.text, events)
+      if (!fallback) {
+        result.needsTranslation.push(item.text)
+        continue
+      }
+      word = fallback.word
+      ipaUk = fallback.ipaUk
+      ipaUs = fallback.ipaUs
+      source = "history-ai"
+      sourceLabel = "AI 翻译（History）"
+      senses = fallback.senses
+      examples = fallback.examples
+    }
     const normalized = normalizeLookupKey(word)
-    if (!hit || !word || !Array.isArray(hit.senses) || hit.senses.length === 0) {
-      result.missing.push(item.text)
+    if (!word || !normalized) {
+      result.needsTranslation.push(item.text)
       continue
     }
+    const cardType: LearningCardType = item.type === "phrase" || /\s/.test(word) ? "phrase" : "word"
     const canonicalExisting = existingByNormalized.get(normalized)
     if (canonicalExisting) {
       result.existing.push(canonicalExisting)
@@ -861,13 +992,14 @@ export async function createManualCards(
       id: `card-${randomUUID()}`,
       word,
       normalized,
-      ipaUk: hit.phonetic?.uk || "",
-      ipaUs: hit.phonetic?.us || "",
-      source: String(hit.source || ""),
-      sourceLabel: learningSourceLabel(hit),
-      senses: hit.senses || [],
-      examples: (hit.examples || []).slice(0, 4),
-      canSpell: /^[a-zA-Z]+$/.test(word),
+      type: cardType,
+      ipaUk,
+      ipaUs,
+      source,
+      sourceLabel,
+      senses,
+      examples,
+      canSpell: cardType === "word" && /^[a-zA-Z]+$/.test(word),
     }
     planned.push(card)
     existingByNormalized.set(normalized, { id: card.id, word: card.word })
@@ -878,7 +1010,7 @@ export async function createManualCards(
       const insertCard = db.prepare(
         `INSERT OR IGNORE INTO learning_cards
           (id, day, word, normalized, type, ipa_uk, ipa_us, source, source_label, senses_json, examples_json, origin, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'word', ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`,
       )
       const insertSkill = db.prepare(
         `INSERT INTO learning_skills
@@ -891,6 +1023,7 @@ export async function createManualCards(
           day,
           card.word,
           card.normalized,
+          card.type,
           card.ipaUk || null,
           card.ipaUs || null,
           card.source || null,

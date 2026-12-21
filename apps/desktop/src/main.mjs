@@ -4,7 +4,7 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, safeStorage, shell } = electron
+const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, safeStorage, shell } = electron
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const loadCore = (name) => import(pathToFileURL(path.join(HERE, "core", name)).href)
 const DEFAULT_BRIDGE_PORT = 37821
@@ -29,9 +29,147 @@ let pairingRotateInFlight = false
 let dictionaryImportInFlight = false
 let learningGenerateInFlight = false
 let speechService = null
+let tray = null
+let isQuitting = false
+let runtimeVersion = ""
+let sessionMarkerPath = ""
+let crashRecoveryInfo = { detected: false, previousStartedAt: null, latestBackup: null }
+let dataRestoreInFlight = false
 let bridgeActivity = createEmptyBridgeActivity()
 let shutdownComplete = false
 let shuttingDown = false
+
+function sessionMarkerFile() {
+  return path.join(paths.dataDir, "running.lock")
+}
+
+function readCrashMarker() {
+  try {
+    const marker = sessionMarkerFile()
+    if (!fs.existsSync(marker)) return { detected: false, previousStartedAt: null }
+    let previousStartedAt = null
+    try {
+      const parsed = JSON.parse(fs.readFileSync(marker, "utf8"))
+      if (parsed && typeof parsed.startedAt === "string") previousStartedAt = parsed.startedAt
+    } catch {
+      // Damaged marker still means the previous session did not shut down cleanly.
+    }
+    return { detected: true, previousStartedAt }
+  } catch {
+    return { detected: false, previousStartedAt: null }
+  }
+}
+
+function writeSessionMarker() {
+  try {
+    fs.writeFileSync(
+      sessionMarkerPath,
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), version: runtimeVersion }),
+      "utf8",
+    )
+  } catch (error) {
+    logger?.warn("session marker write failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+function removeSessionMarker() {
+  if (!sessionMarkerPath) return
+  try {
+    fs.rmSync(sessionMarkerPath, { force: true })
+  } catch {
+    // ignore marker cleanup failure
+  }
+}
+
+function showMainWindow() {
+  if (!mainWindow) return
+  try {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  } catch {
+    // ignore window focus failures
+  }
+}
+
+function bridgeStatusText() {
+  if (bridgeHandle) return `桥接运行中 · 端口 ${bridgeHandle.port}`
+  if (bridgeError) return "桥接未启动"
+  return "桥接启动中…"
+}
+
+function updateTrayMenu() {
+  if (!tray) return
+  try {
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: "打开 Mira", click: () => showMainWindow() },
+        { label: bridgeStatusText(), enabled: false },
+        { type: "separator" },
+        {
+          label: "退出",
+          click: () => {
+            isQuitting = true
+            app.quit()
+          },
+        },
+      ]),
+    )
+  } catch (error) {
+    logger?.warn("tray menu update failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+function createTray() {
+  if (tray) return
+  try {
+    const iconPath = path.join(HERE, "..", "assets", "tray.png")
+    if (!fs.existsSync(iconPath)) {
+      logger?.warn("tray icon missing")
+      return
+    }
+    tray = new Tray(iconPath)
+    tray.setToolTip(`Mira${runtimeVersion ? ` v${runtimeVersion}` : ""}`)
+    tray.on("click", () => showMainWindow())
+    tray.on("double-click", () => showMainWindow())
+    updateTrayMenu()
+  } catch (error) {
+    tray = null
+    logger?.warn("tray creation failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+function loginItemOptions() {
+  const args = app.isPackaged ? [] : [app.getAppPath()]
+  return { path: process.execPath, args }
+}
+
+function getAutoStartEnabled() {
+  try {
+    const info = app.getLoginItemSettings(loginItemOptions())
+    return Boolean(info.openAtLogin)
+  } catch {
+    return false
+  }
+}
+
+function setAutoStartEnabled(enabled) {
+  app.setLoginItemSettings({ ...loginItemOptions(), openAtLogin: Boolean(enabled) })
+  return getAutoStartEnabled()
+}
+
+function runtimeState() {
+  return {
+    version: runtimeVersion,
+    packaged: app.isPackaged,
+    trayAvailable: Boolean(tray),
+    windowVisible: Boolean(mainWindow && mainWindow.isVisible()),
+    autoStart: getAutoStartEnabled(),
+    bridgeRunning: Boolean(bridgeHandle),
+    bridgePort: bridgeHandle?.port ?? null,
+    crashRecoveryDetected: Boolean(crashRecoveryInfo.detected),
+  }
+}
 
 async function shutdown() {
   if (shuttingDown) return
@@ -50,6 +188,15 @@ async function shutdown() {
     speechService?.close()
   } catch (error) {
     logger?.warn("speech close failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+  removeSessionMarker()
+  try {
+    if (tray) {
+      tray.destroy()
+      tray = null
+    }
+  } catch {
+    // ignore tray destroy failure
   }
   logger?.info("app stopped")
 }
@@ -178,9 +325,11 @@ async function restartBridgeForDictionary(nextPath, reason) {
     bridgeTokenCache = bridgeHandle.token
     bridgeError = null
     logger.info("bridge restarted", { reason, dictionaryAvailable: bridgeHandle.dictionaryAvailable, port: bridgeHandle.port })
+    updateTrayMenu()
   } catch (error) {
     bridgeError = error instanceof Error ? error.message : String(error)
     logger.error("bridge restart failed", { reason, error: bridgeError })
+    updateTrayMenu()
   }
   return { running: Boolean(bridgeHandle), port: bridgeHandle?.port ?? null, dictionaryAvailable: bridgeHandle?.dictionaryAvailable ?? false, error: bridgeError }
 }
@@ -192,7 +341,8 @@ async function createMainWindow() {
     minWidth: 1180,
     minHeight: 760,
     show: false,
-    title: "English Learning",
+    title: "Mira",
+    icon: path.join(HERE, "..", "assets", "icon.png"),
     backgroundColor: "#f4f0e5",
     autoHideMenuBar: true,
     webPreferences: {
@@ -208,6 +358,12 @@ async function createMainWindow() {
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show()
     mainWindow?.focus()
+  })
+  mainWindow.on("close", (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
   })
   mainWindow.on("closed", () => {
     mainWindow = null
@@ -240,6 +396,10 @@ function registerIpc() {
     dictionaryPath: activeDictionaryPath,
     portConflict: bridgePortConflict,
     secretStorageAvailable: secretStore.isAvailable(),
+    crashRecovery: crashRecoveryInfo,
+    autoStart: getAutoStartEnabled(),
+    trayAvailable: Boolean(tray),
+    packaged: app.isPackaged,
     bridge: {
       running: Boolean(bridgeHandle),
       port: bridgeHandle?.port ?? null,
@@ -248,6 +408,33 @@ function registerIpc() {
       error: bridgeError,
     },
   }))
+
+  ipcMain.handle("app:runtime-state", async () => ({ ok: true, ...runtimeState() }))
+  ipcMain.handle("app:ack-crash-recovery", async () => {
+    crashRecoveryInfo = { ...crashRecoveryInfo, detected: false }
+    return { ok: true }
+  })
+  ipcMain.handle("app:get-auto-start", async () => ({ ok: true, enabled: getAutoStartEnabled() }))
+  ipcMain.handle("app:set-auto-start", async (_event, enabled) => {
+    if (typeof enabled !== "boolean") return { ok: false, code: "INVALID_INPUT", message: "参数无效。" }
+    try {
+      const next = setAutoStartEnabled(enabled)
+      logger.info("auto start changed", { enabled: next })
+      return { ok: true, enabled: next }
+    } catch (error) {
+      logger.warn("auto start change failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "AUTO_START_FAILED", message: "设置开机自动启动失败。" }
+    }
+  })
+  ipcMain.handle("app:quit", async () => {
+    isQuitting = true
+    setImmediate(() => app.quit())
+    return { ok: true }
+  })
+  ipcMain.handle("app:reload-window", async () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
+    return { ok: true }
+  })
 
   ipcMain.handle("app:open-data-folder", async () => {
     const error = await shell.openPath(paths.dataDir)
@@ -420,6 +607,83 @@ function registerIpc() {
     }
   })
 
+  ipcMain.handle("data:list-backups", async () => {
+    try {
+      return { ok: true, backups: core.backup.listDatabaseBackups(paths.backupsDir) }
+    } catch (error) {
+      logger?.warn("list backups failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, message: "读取备份列表失败。" }
+    }
+  })
+
+  ipcMain.handle("data:restore-backup", async (_event, rawName) => {
+    if (dataRestoreInFlight) return { ok: false, code: "IN_PROGRESS", message: "正在恢复备份，请稍候。" }
+    if (!core.backup.isValidBackupName(rawName)) {
+      return { ok: false, code: "INVALID_NAME", message: "备份文件名无效。" }
+    }
+    const backupPath = path.join(paths.backupsDir, rawName)
+    if (!fs.existsSync(backupPath)) return { ok: false, code: "NOT_FOUND", message: "备份文件不存在。" }
+    const validation = core.backup.validateBackupDatabase(backupPath)
+    if (!validation.ok) return { ok: false, code: "INVALID_BACKUP", message: validation.error || "备份文件无效。" }
+    dataRestoreInFlight = true
+    let safetyBackupPath = null
+    let databaseClosed = false
+    try {
+      logger.info("database restore step", { step: "safety-backup" })
+      const safety = await core.backupLocalDatabase(paths.dbPath, paths.backupsDir)
+      if (safety?.ok && safety.path) safetyBackupPath = safety.path
+      logger.info("database restore step", { step: "close-bridge" })
+      try {
+        if (bridgeHandle) await bridgeHandle.close()
+      } catch {
+        // old bridge may already be closed
+      }
+      bridgeHandle = null
+      logger.info("database restore step", { step: "close-db" })
+      await database.close()
+      databaseClosed = true
+      logger.info("database restore step", { step: "replace-file" })
+      let replaced = core.backup.replaceDatabaseFile(paths.dbPath, backupPath)
+      if (!replaced.ok) {
+        if (safetyBackupPath) replaced = core.backup.replaceDatabaseFile(paths.dbPath, safetyBackupPath)
+        throw new Error(replaced.error || "恢复数据库失败。")
+      }
+      logger.info("database restore step", { step: "reopen-db" })
+      database = new core.LocalDatabase(paths.dbPath)
+      databaseClosed = false
+      logger.info("database restore step", { step: "restart-bridge" })
+      const bridge = await restartBridgeForDictionary(activeDictionaryPath, "data-restore")
+      updateTrayMenu()
+      logger.info("database restored", {
+        backup: rawName,
+        safety: safetyBackupPath ? path.basename(safetyBackupPath) : null,
+        dictionaryAvailable: bridge.dictionaryAvailable,
+      })
+      return {
+        ok: true,
+        restoredFrom: rawName,
+        safetyBackup: safetyBackupPath ? path.basename(safetyBackupPath) : null,
+      }
+    } catch (error) {
+      logger.error("database restore failed", { error: error instanceof Error ? error.message : String(error) })
+      if (databaseClosed) {
+        try {
+          database = new core.LocalDatabase(paths.dbPath)
+        } catch {
+          // leave error to caller; backup file remains on disk
+        }
+        try {
+          await restartBridgeForDictionary(activeDictionaryPath, "data-restore-failed")
+        } catch {
+          // ignore secondary bridge failure
+        }
+      }
+      return { ok: false, code: "RESTORE_FAILED", message: "恢复备份失败，当前数据未丢失。" }
+    } finally {
+      dataRestoreInFlight = false
+    }
+  })
+
   // ---------------- Goal ----------------
 
   ipcMain.handle("goal:get", async () => database.read((db) => getGoal(db)))
@@ -465,7 +729,7 @@ function registerIpc() {
 
   ipcMain.handle("history:make-cards", async (_event, rawKeys) => {
     if (!Array.isArray(rawKeys) || rawKeys.length === 0) {
-      return { ok: false, code: "INVALID_INPUT", message: "请选择要制作卡片的单词。" }
+      return { ok: false, code: "INVALID_INPUT", message: "请选择要制作卡片的单词或词组。" }
     }
     try {
       const dictionary = await buildLearningDictionary()
@@ -473,7 +737,7 @@ function registerIpc() {
       logger.info("manual cards created", {
         created: result.created.length,
         existing: result.existing.length,
-        missing: result.missing.length,
+        needsTranslation: result.needsTranslation.length,
         skipped: result.skipped.length,
       })
       return { ok: true, ...result }
@@ -1051,7 +1315,33 @@ async function boot() {
   logger = loggerModule.createLogger(paths.logsDir, {
     secrets: () => [process.env.OPENCODE_API_KEY, bridgeTokenCache],
   })
-  logger.info("app starting", { version: pathsModule.APP_VERSION, electron: process.versions.electron, node: process.versions.node })
+  runtimeVersion = pathsModule.APP_VERSION
+  logger.info("app starting", {
+    version: runtimeVersion,
+    electron: process.versions.electron,
+    node: process.versions.node,
+    packaged: app.isPackaged,
+  })
+  const previousCrash = readCrashMarker()
+  crashRecoveryInfo = {
+    detected: previousCrash.detected,
+    previousStartedAt: previousCrash.previousStartedAt,
+    latestBackup: null,
+  }
+  if (crashRecoveryInfo.detected) {
+    try {
+      const backups = backupModule.listDatabaseBackups(paths.backupsDir)
+      crashRecoveryInfo.latestBackup = backups[0]?.name ?? null
+    } catch {
+      crashRecoveryInfo.latestBackup = null
+    }
+    logger.warn("previous session ended unexpectedly", {
+      previousStartedAt: crashRecoveryInfo.previousStartedAt,
+      latestBackup: crashRecoveryInfo.latestBackup,
+    })
+  }
+  sessionMarkerPath = path.join(paths.dataDir, "running.lock")
+  writeSessionMarker()
 
   database = new dbModule.LocalDatabase(paths.dbPath)
   secretStore = new secretsModule.EncryptedSecretStore(path.join(paths.dataDir, "secrets", "ai-keys.json"), {
@@ -1128,7 +1418,9 @@ async function boot() {
     repository: repositoryModule,
     getSetting: repositoryModule.getSetting,
     setSetting: repositoryModule.setSetting,
+    backup: backupModule,
     backupLocalDatabase: backupModule.backupLocalDatabase,
+    LocalDatabase: dbModule.LocalDatabase,
     detectLegacy: legacyModule.detectLegacy,
     getEventById: repositoryModule.getEventById,
     queryHistory: repositoryModule.queryHistory,
@@ -1147,7 +1439,9 @@ async function boot() {
 
   registerIpc()
   Menu.setApplicationMenu(null)
+  createTray()
   await createMainWindow()
+  updateTrayMenu()
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -1155,11 +1449,10 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.show()
-      mainWindow.focus()
-    }
+    showMainWindow()
+  })
+  app.on("activate", () => {
+    showMainWindow()
   })
 
   app.whenReady().then(boot).catch((error) => {
@@ -1177,10 +1470,11 @@ if (!gotLock) {
   })
 
   app.on("window-all-closed", () => {
-    app.quit()
+    if (isQuitting || !tray) app.quit()
   })
 
   app.on("before-quit", (event) => {
+    isQuitting = true
     if (shutdownComplete) return
     event.preventDefault()
     shutdown()

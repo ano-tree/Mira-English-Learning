@@ -1,8 +1,24 @@
 node_modules/
+dist/
 data/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local private files, configs, secrets and development handoff notes
+.env
+.env.*
+secrets/
+*.pem
+*.key
+docs/local/
+prototypes/
+apps/desktop/spike/
+AGENTS.md
+plan.md
+tools/e2e/m6-ui-check.mjs
+tools/e2e/a12-ui-check.mjs
+tools/e2e/m7-ui-check.mjs
 
 # Python
 __pycache__/

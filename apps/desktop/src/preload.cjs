@@ -17,6 +17,14 @@ contextBridge.exposeInMainWorld("englishLearning", {
   openDataFolder: () => ipcRenderer.invoke("app:open-data-folder"),
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
   backupDatabase: () => ipcRenderer.invoke("data:backup"),
+  listBackups: () => ipcRenderer.invoke("data:list-backups"),
+  restoreBackup: (name) => ipcRenderer.invoke("data:restore-backup", name),
+  runtimeState: () => ipcRenderer.invoke("app:runtime-state"),
+  ackCrashRecovery: () => ipcRenderer.invoke("app:ack-crash-recovery"),
+  getAutoStart: () => ipcRenderer.invoke("app:get-auto-start"),
+  setAutoStart: (enabled) => ipcRenderer.invoke("app:set-auto-start", enabled),
+  quitApp: () => ipcRenderer.invoke("app:quit"),
+  reloadWindow: () => ipcRenderer.invoke("app:reload-window"),
   copyText: (text) => ipcRenderer.invoke("app:copy-text", text),
   onHistoryChanged: (callback) => {
     if (typeof callback !== "function") return

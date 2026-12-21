@@ -225,7 +225,7 @@ test("M4 bridge uses default model for AI translation/explain/ask and reports re
   assert.equal(aiRequests.length, 1)
   assert.equal(aiRequests[0].authorization, "Bearer test-key")
   assert.equal(aiRequests[0].model, "test-model")
-  assert.match(aiRequests[0].userAgent || "", /^EnglishLearning\//)
+  assert.match(aiRequests[0].userAgent || "", /^Mira\//)
   assert.equal(aiRequests[0].xOpencodeSession, undefined)
   assert.match(aiRequests[0].prompt, /测试学习目标/)
 
@@ -267,7 +267,7 @@ test("M4 bridge uses default model for AI translation/explain/ask and reports re
   assert.equal(goAsk.status, 200)
   const lastGo = aiRequests.at(-1)
   assert.equal(lastGo?.xOpencodeSession, "el-m4-session")
-  assert.match(lastGo?.userAgent || "", /^EnglishLearning\//)
+  assert.match(lastGo?.userAgent || "", /^Mira\//)
   assert.equal(aiRequests.length, 4)
 
   const historyAfterSuccess = await database.read((db) => getHistorySnapshot(db))

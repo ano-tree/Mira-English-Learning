@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "English Vocab · English Learning",
-  "version": "0.22.0",
-  "description": "Select English text to copy, translate, explain, or ask AI. Lookups are saved to your local English Learning history.",
+  "name": "Mira · 网页划词助手",
+  "version": "1.00.0",
+  "description": "Mira：在网页上划选英文，复制、翻译、讲解或向 AI 追问；查询记录保存在本地 Mira History。",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "background": {
@@ -13,7 +13,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "English Vocab settings",
+    "default_title": "Mira settings",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

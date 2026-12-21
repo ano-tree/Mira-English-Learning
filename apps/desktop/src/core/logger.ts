@@ -58,6 +58,20 @@ export function sanitizeValue(value: unknown, secrets: Array<string | undefined>
   return value
 }
 
+const MAX_LOG_BYTES = 2 * 1024 * 1024
+
+function rotateLogIfNeeded(file: string): void {
+  try {
+    if (!fs.existsSync(file)) return
+    if (fs.statSync(file).size <= MAX_LOG_BYTES) return
+    const previous = `${file}.1`
+    if (fs.existsSync(previous)) fs.rmSync(previous, { force: true })
+    fs.renameSync(file, previous)
+  } catch {
+    // Rotation failure must never block logging.
+  }
+}
+
 export function createLogger(logDir: string, options: LoggerOptions = {}): Logger {
   fs.mkdirSync(logDir, { recursive: true })
   const file = path.join(logDir, "app.log")
@@ -78,6 +92,7 @@ export function createLogger(logDir: string, options: LoggerOptions = {}): Logge
     let line = ""
     try {
       line = JSON.stringify(entry)
+      rotateLogIfNeeded(file)
       fs.appendFileSync(file, line + "\n", "utf8")
     } catch {
       // Logging must never crash the app.

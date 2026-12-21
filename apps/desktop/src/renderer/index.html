@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     />
-    <title>English Learning</title>
+    <title>Mira</title>
     <link rel="stylesheet" href="styles/base.css" />
     <link rel="stylesheet" href="styles/b2.css" />
     <link rel="stylesheet" href="styles/app.css" />
@@ -25,7 +25,7 @@
           </span>
           <div>
             <div class="el-brand-kicker">Quiet Folio</div>
-            <div class="el-brand-name">English Learning</div>
+            <div class="el-brand-name">Mira</div>
           </div>
         </div>
 
@@ -84,7 +84,7 @@
         <div class="el-side-spacer"></div>
 
         <div class="el-side-foot">
-          <span class="el-version" id="app-version">v0.22.0</span>
+          <span class="el-version" id="app-version">v1.00.0</span>
           <button class="el-settings-link" type="button" data-page="settings">
             <span class="icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -131,7 +131,6 @@
                   <button class="chip" type="button" data-filter="phrase" aria-pressed="false">Phrases <span data-count="phrase">0</span></button>
                   <button class="chip" type="button" data-filter="sentence" aria-pressed="false">Sentences <span data-count="sentence">0</span></button>
                 </div>
-                <span class="toolbar-note" id="history-count" aria-live="polite">0 entries</span>
                 <button class="btn subtle el-history-select-toggle" id="history-select-toggle" type="button">选择</button>
               </div>
               <div class="el-history-selectbar" id="history-selection-bar" hidden>
@@ -381,7 +380,10 @@
                       <div class="el-kv"><span>数据库</span><code id="data-db">—</code></div>
                       <div class="el-actions">
                         <button class="btn ghost" id="open-data-btn" type="button">打开数据文件夹</button>
-                        <button class="btn ghost" id="backup-db-btn" type="button">备份数据库</button>
+                        <label class="el-check-inline" for="auto-start-toggle">
+                          <input type="checkbox" id="auto-start-toggle" />
+                          <span>开机自动启动</span>
+                        </label>
                       </div>
                       <div class="el-import-box">
                         <div>
@@ -392,10 +394,20 @@
                       </div>
                       <p class="el-import-status" id="import-status" role="status"></p>
                     </div>
+                    <div class="el-panel el-backup-panel">
+                      <div class="el-panel-head">
+                        <h3>数据库备份与恢复</h3>
+                        <button class="btn ghost" id="backup-db-btn" type="button">备份数据库</button>
+                      </div>
+                      <div class="el-backup-list" id="backup-list">
+                        <div class="el-backup-empty">正在读取备份…</div>
+                      </div>
+                      <p class="el-import-status" id="backup-status" role="status"></p>
+                    </div>
                   </section>
                   <section class="el-settings-panel" data-settings-panel="about">
                     <div class="el-panel">
-                      <h3>English Learning <span class="el-soft" id="about-version"></span></h3>
+                      <h3>Mira <span class="el-soft" id="about-version"></span></h3>
                       <div class="el-kv"><span>Electron</span><code id="about-electron">—</code></div>
                       <div class="el-kv"><span>Node</span><code id="about-node">—</code></div>
                     </div>

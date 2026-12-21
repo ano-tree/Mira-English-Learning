@@ -38,6 +38,9 @@ const state = {
   historyActionStatus: "",
   historyBusy: false,
   dictUi: { selectedId: null, menu: null, busy: false },
+  backups: [],
+  backupsLoaded: false,
+  autoStart: false,
   goal: { goal: "", updatedAt: "" },
   goalLoaded: false,
   goalDirty: false,
@@ -531,11 +534,6 @@ function renderHistory(snapshot) {
       : ""
   toolbar.hidden = snapshot.totalEntries === 0
   syncFilterControls(snapshot)
-  const hasFilters = Boolean(state.query.trim()) || state.filter !== "all"
-  const countEl = $("#history-count")
-  if (countEl) {
-    countEl.textContent = `${snapshot.entries}${hasFilters ? ` / ${snapshot.totalEntries}` : ""} entries`
-  }
 
   if (snapshot.totalEntries === 0) {
     renderHistoryEmpty()
@@ -691,7 +689,9 @@ function syncHistorySelectionUi(snapshot = state.snapshot) {
   }
   const selectedKeys = state.historySelected
   const selectedCount = items.filter((item) => selectedKeys.has(item.key)).length
-  const selectedWords = items.filter((item) => item.type === "word" && selectedKeys.has(item.key))
+  const selectedWords = items.filter(
+    (item) => (item.type === "word" || item.type === "phrase") && selectedKeys.has(item.key),
+  )
   if (count) count.textContent = `已选 ${selectedCount} 项`
   if (selectAllBtn) {
     const allSelected = items.length > 0 && items.every((item) => selectedKeys.has(item.key))
@@ -755,15 +755,15 @@ function manualCardResultText(result) {
   }
   if (result?.created?.length) parts.push(`已制作 ${result.created.length} 张卡片：${listNames(result.created)}`)
   if (result?.existing?.length) parts.push(`已有卡片：${listNames(result.existing)}`)
-  if (result?.missing?.length) parts.push(`词典未找到：${listNames(result.missing)}`)
+  if (result?.needsTranslation?.length) parts.push(`缺少可用翻译，请先翻译一次再制作：${listNames(result.needsTranslation)}`)
   if (result?.skipped?.length) parts.push(`已跳过：${listNames(result.skipped)}`)
-  return parts.join("；") || "没有可制作的单词"
+  return parts.join("；") || "没有可制作的单词或词组"
 }
 
 async function runMakeCards(keys) {
   const validKeys = [...new Set((keys || []).filter((key) => typeof key === "string" && key))]
   if (validKeys.length === 0) {
-    toast("请选择单词记录")
+    toast("请选择单词或词组记录")
     return null
   }
   if (state.historyBusy) return null
@@ -790,9 +790,11 @@ async function runMakeCards(keys) {
 
 async function makeSelectedHistoryCards() {
   const items = state.snapshot?.items || []
-  const keys = items.filter((item) => item.type === "word" && state.historySelected.has(item.key)).map((item) => item.key)
+  const keys = items
+    .filter((item) => (item.type === "word" || item.type === "phrase") && state.historySelected.has(item.key))
+    .map((item) => item.key)
   if (keys.length === 0) {
-    toast("请选择单词记录")
+    toast("请选择单词或词组记录")
     return
   }
   await runMakeCards(keys)
@@ -845,7 +847,7 @@ async function confirmAndDeleteHistory(keys) {
 function openHistoryContextMenu(row, event) {
   const key = row?.dataset?.entryKey
   const item = (state.snapshot?.items || []).find((entry) => entry.key === key)
-  if (!item || item.type !== "word") {
+  if (!item || (item.type !== "word" && item.type !== "phrase")) {
     closeHistoryMenu()
     return
   }
@@ -1352,7 +1354,7 @@ function renderDictionary(report) {
   if (grid) {
     const builtIn = (report.dictionaries || []).map(dictionaryCardHtml).join("")
     const added = (report.added || []).map(dictionaryCardHtml).join("")
-    grid.innerHTML = builtIn + dictionaryAddCardHtml() + added
+    grid.innerHTML = builtIn + added + dictionaryAddCardHtml()
   }
   setText("#dict-path", report.path || "—")
   const resetBtn = $("#dict-reset-path-btn")
@@ -2454,6 +2456,95 @@ function showPage(page) {
   }
 }
 
+function formatBackupSize(bytes) {
+  const n = Number(bytes || 0)
+  if (!Number.isFinite(n) || n <= 0) return "0 KB"
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(n / 1024))} KB`
+}
+
+function renderBackups() {
+  const list = $("#backup-list")
+  if (!list) return
+  const backups = state.backups || []
+  if (backups.length === 0) {
+    list.innerHTML = `<div class="el-backup-empty">暂无备份</div>`
+    return
+  }
+  list.innerHTML = backups
+    .slice(0, 20)
+    .map(
+      (entry) => `
+      <div class="el-backup-row">
+        <div class="el-backup-row-info">
+          <b>${escapeHtml(entry.name)}</b>
+          <small>${escapeHtml(formatFullTime(entry.modifiedAt))} · ${escapeHtml(formatBackupSize(entry.sizeBytes))}</small>
+        </div>
+        <button class="btn subtle" type="button" data-restore-backup="${escapeHtml(entry.name)}">恢复</button>
+      </div>
+    `,
+    )
+    .join("")
+}
+
+async function refreshBackups() {
+  try {
+    const result = await api.listBackups()
+    if (!result?.ok) {
+      setStatusText($("#backup-status"), result?.message || "读取备份列表失败。", "error")
+      return
+    }
+    state.backups = Array.isArray(result.backups) ? result.backups : []
+    state.backupsLoaded = true
+    renderBackups()
+  } catch {
+    setStatusText($("#backup-status"), "读取备份列表失败。", "error")
+  }
+}
+
+async function refreshAutoStart() {
+  try {
+    const result = await api.getAutoStart()
+    if (result?.ok) {
+      state.autoStart = Boolean(result.enabled)
+      const toggle = $("#auto-start-toggle")
+      if (toggle) toggle.checked = state.autoStart
+    }
+  } catch {
+    // ignore auto-start read failure
+  }
+}
+
+async function restoreBackupByName(name) {
+  const confirmed = await confirmAction({
+    title: "恢复数据库备份？",
+    message: `将用备份「${name}」覆盖当前数据库；当前数据会先自动备份，恢复后界面会重新加载。`,
+    confirmLabel: "恢复",
+    danger: true,
+  })
+  if (!confirmed) return
+  const status = $("#backup-status")
+  setStatusText(status, "正在恢复备份…", "")
+  try {
+    const result = await api.restoreBackup(name)
+    if (!result?.ok) {
+      const message = result?.message || "恢复备份失败。"
+      setStatusText(status, message, "error")
+      toast(message)
+      return
+    }
+    try {
+      sessionStorage.setItem("el-restored-backup", result.restoredFrom || name)
+    } catch {
+      // ignore sessionStorage failure
+    }
+    await api.reloadWindow()
+  } catch {
+    setStatusText(status, "恢复备份失败，请查看日志。", "error")
+    toast("恢复备份失败，请查看日志")
+  }
+}
+
 function wireEvents() {
   for (const button of $$("button[data-page]")) {
     button.addEventListener("click", () => showPage(button.dataset.page))
@@ -2466,7 +2557,11 @@ function wireEvents() {
         panel.classList.toggle("is-active", panel.dataset.settingsPanel === name)
       }
       if (name === "models") refreshModels()
-      if (name === "data") refreshLegacyDetect()
+      if (name === "data") {
+        refreshLegacyDetect()
+        refreshBackups()
+        refreshAutoStart()
+      }
       if (name !== "models") maskProviderKeyInput()
     })
   }
@@ -2705,7 +2800,7 @@ function wireEvents() {
     const target = event.target instanceof Element ? event.target : null
     const row = target?.closest(".history-row")
     event.preventDefault()
-    if (!row || row.dataset.entryType !== "word") {
+    if (!row || (row.dataset.entryType !== "word" && row.dataset.entryType !== "phrase")) {
       closeHistoryMenu()
       return
     }
@@ -2865,11 +2960,40 @@ function wireEvents() {
     if (button) button.disabled = false
     if (result?.ok) {
       const name = String(result.path || "").split(/[\\/]/).pop()
-      setStatusText($("#import-status"), `数据库已备份：${name}`, "ok")
+      setStatusText($("#backup-status"), `数据库已备份：${name}`, "ok")
       toast("数据库备份完成")
+      await refreshBackups()
     } else {
-      setStatusText($("#import-status"), result?.message || "备份失败", "error")
+      setStatusText($("#backup-status"), result?.message || "备份失败", "error")
       toast(result?.message || "备份失败")
+    }
+  })
+  $("#backup-list")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    const button = target?.closest("[data-restore-backup]")
+    if (!button) return
+    const name = button.dataset.restoreBackup || ""
+    if (name) void restoreBackupByName(name)
+  })
+  $("#auto-start-toggle")?.addEventListener("change", async (event) => {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement)) return
+    input.disabled = true
+    try {
+      const result = await api.setAutoStart(input.checked)
+      if (result?.ok) {
+        state.autoStart = Boolean(result.enabled)
+        input.checked = state.autoStart
+        toast(state.autoStart ? "已开启开机自动启动" : "已关闭开机自动启动")
+      } else {
+        input.checked = state.autoStart
+        toast(result?.message || "设置开机自动启动失败")
+      }
+    } catch {
+      input.checked = state.autoStart
+      toast("设置开机自动启动失败")
+    } finally {
+      input.disabled = false
     }
   })
   $("#import-legacy-btn")?.addEventListener("click", () => runLegacyImport("settings"))
@@ -4305,10 +4429,58 @@ async function boot() {
   await refreshLegacyDetect()
   await refreshHistory({ silent: false, reason: "boot" })
   await refreshPairing()
+  state.autoStart = Boolean(bootstrap.autoStart)
+  const autoToggle = $("#auto-start-toggle")
+  if (autoToggle) autoToggle.checked = state.autoStart
+  let restoredBackupName = ""
+  try {
+    restoredBackupName = sessionStorage.getItem("el-restored-backup") || ""
+    if (restoredBackupName) sessionStorage.removeItem("el-restored-backup")
+  } catch {
+    // ignore sessionStorage failure
+  }
   if (bootstrap.portConflict?.occupied) {
     toast(`端口 ${bootstrap.portConflict.port} 被占用，桥接已自动改用端口 ${bootstrap.bridge?.port ?? ""}`)
   } else if (state.proxy?.needsLoopbackBypass) {
     toast("系统代理未放行本机地址，请到 Pairing 页面处理")
+  }
+  if (restoredBackupName) toast(`已从备份恢复：${restoredBackupName}`)
+  const crash = bootstrap.crashRecovery
+  if (crash?.detected) {
+    if (crash.latestBackup) {
+      const confirmed = await confirmAction({
+        title: "检测到上次异常退出",
+        message: `上次软件可能没有正常关闭。当前数据仍可用；也可以从最近备份「${crash.latestBackup}」恢复（恢复前会自动备份当前数据）。`,
+        confirmLabel: "从备份恢复",
+        cancelLabel: "继续使用",
+        danger: false,
+      })
+      if (confirmed) {
+        const result = await api.restoreBackup(crash.latestBackup)
+        if (result?.ok) {
+          try {
+            sessionStorage.setItem("el-restored-backup", result.restoredFrom || crash.latestBackup)
+          } catch {
+            // ignore
+          }
+          try {
+            await api.ackCrashRecovery()
+          } catch {
+            // ignore
+          }
+          await api.reloadWindow()
+          return
+        }
+        toast(result?.message || "恢复备份失败")
+      }
+    } else {
+      toast("检测到上次软件异常退出，已继续使用当前数据")
+    }
+    try {
+      await api.ackCrashRecovery()
+    } catch {
+      // ignore
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import one MDX dictionary into a standalone SQLite file for English Learning.
+"""Import one MDX dictionary into a standalone SQLite file for Mira.
 
 The generated database uses the same entries/aliases layout as the built-in dictionary
 database, with source = "custom". Only files the user legally owns should be imported;

@@ -28,7 +28,7 @@ export async function generateWithDefaultModel(deps: AiRuntimeDeps, prompt: stri
   if (!state.defaultModel) {
     throw new ServiceError(
       "AI_NOT_CONFIGURED",
-      "尚未设置默认模型，请在 English Learning 的 设置 → 模型设置 中添加供应商并选择默认模型。",
+      "尚未设置默认模型，请在 Mira 的 设置 → 模型设置 中添加供应商并选择默认模型。",
       400,
     )
   }

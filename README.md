@@ -1,76 +1,319 @@
-# English Learning
+# Mira
 
-Windows 独立桌面软件：用 Quiet Folio（静页本）纸页风格整理每天读英文时查过的词、短语与句子；浏览器扩展负责网页划词（Copy / Translation / Explain / Ask AI）。
+**Mira** 是一款 Windows 英语学习桌面软件：在网页上划选英文，随手查词、翻译、看讲解或追问 AI；所有查过的词、短语和句子自动整理成 History，并可以用本地词典和 AI 生成学习卡片、做选择题与拼写练习。
 
-**当前版本：v0.22.0** · [MIT License](LICENSE)
+界面采用 Quiet Folio（静页本）纸页风格，数据保存在你自己的电脑里。
 
-> 旧版 OpenCode 插件 `v0.11.1` 已冻结并保留在 `packages/plugin`（与 tag `v0.11.1`），新的独立桌面软件在 `apps/desktop`。
+**当前版本：v1.00.0** · [MIT License](LICENSE)
 
-## 当前进度（v0.22.0）
+---
 
-- **M0**：Electron 运行时、本地词典 SQLite、扩展协议兼容、OpenCode Go 真实 API 与两种接口格式验证。
-- **M1**：独立软件骨架、本地 SQLite 数据与串行写入、日志脱敏、本地桥接与 Pairing 基础状态、旧版历史/Goal/Token 导入与核对。
-- **M2**：History 完整页面：搜索、All / Words / Phrases / Sentences 筛选与计数、右侧详情卡、Note / 语境 / 来源、Copy result、加载/空/错误状态、窗口聚焦与桥接写入实时刷新。
-- **M3**：Goal 学习目标（模板/字数/保存/重启保留）；Dictionary 真实词典统计、三张词典卡与本地词典路径管理；模型设置（6 家预置模板 + 自定义供应商、API Key 系统加密存储与按需回显、模型列表、默认模型、测试连接、错误分类、端口占用提示）；OpenAI Chat Completions 与 Anthropic Messages 适配器与网络失败自动重试一次。
-- **M4**：扩展端到端 Translation / Explain / Ask 接入软件默认模型与加密 API Key；词典优先翻译保持不变；AI 失败返回可读错误且不写坏历史；扩展文案更新为 English Learning 独立软件。
-- **代理与本机直连**：Pairing 页检测 Windows 系统代理绕过名单，支持只在备份后追加 `127.0.0.1` / `localhost`，并提供扩展连接失败时的代理排查提示。
-- **M5**：Pairing 完善：扩展心跳（版本与最近活动）、Token 显示/隐藏/复制/重新生成（确认弹窗与旧 Token 立即失效）、错误 Token 反馈、排错步骤与端口切换提示。
-- **界面清理与本地词典**：全项目滚动条滚动时出现、静止后隐藏；取消自述性说明与样板文案；网络代理卡片精简；侧栏只留版本号与设置；Dictionary 支持添加 MDX / SQLite 词典（选择文件或扫描文件夹批量添加），新增词典参与本地查询，底部卡片只保留修改默认路径。
-- **M6 Learning**：全英文 `Cards / Practice / Mistakes` 学习模块；AI 每日选词最多 10 张新卡（短语少量精选、同一天缓存、空 History 不调用 AI），卡片使用本地词典真实音标/释义/例句/来源；FSRS 风格调度（认词与拼写分开）；卡片 3D 翻面与四档评分、Again/Hard 当轮重排、Too easy/Skip、右侧 Today 进度卡；Practice 先做全部选择题（英→中四选一）再做全部拼写题（中→英），错题优先重做留在各自阶段、右侧进度卡遮罩拼写答案，每日基础题上限 100（选择 50 + 拼写 50）；错题本支持单条 Mark mastered 与 Clear all 确认清空；支持本机 Windows 语音朗读与英文空态/错误重试。
-- **A1 History 管理**：History 支持选择模式（复选框、全选/取消全选、批量制作单词卡片、删除所选并确认记录/事件数量）；单词记录右键菜单支持 `制作单词卡片` 与 `删除`；手动卡片使用本地词典真实快照、不依赖 AI、已有同词自动跳过，History 删除后卡片快照仍保留并可在 Learning 使用。
-- **A2 Dictionary 管理**：词典卡片可点击选中，右键支持 `设为主词典` / `删除`；主词典可替换为添加的 MDX/SQLite 词典或内置韦氏/牛津，查询优先级、来源标签与桥接翻译同步变化；删除内置词典只隐藏不删原文件，删除添加词典只删应用副本不碰原始文件；删除当前主词典自动回退下一个可用词典或回退 AI；设主词典/删除前自动写配置备份；重启保留。
-- 已记入后续计划：M7 打包发布。
+## 界面预览
 
-## 目录结构
+> 以下截图使用演示数据，仅用于展示界面与功能。
 
-```text
-apps/desktop/          # 独立桌面软件（Electron + 原生 HTML/CSS/JS + node:sqlite）
-  src/main.mjs         # 主进程：窗口、IPC、桥接、数据目录
-  src/preload.cjs      # 安全 IPC 暴露
-  src/core/            # 本地数据库、历史查询、旧数据导入、日志、桥接运行时
-  src/renderer/        # B2 Quiet Folio 界面
-  scripts/             # 命令行工具（如 import-legacy）
-  test/                # node:test 单元/回归测试
-packages/extension/    # Chrome / Edge MV3 浏览器扩展（划词）
-packages/plugin/       # 旧版 OpenCode 插件（已冻结，仅作参考与核心逻辑来源）
-scripts/               # 本地词典 MDX → SQLite 导入脚本
-docs/                  # 词典实现等文档
-```
+| History 划词历史 | Goal 学习目标 |
+| --- | --- |
+| <img src="docs/screenshots/01-history.png" alt="History 划词历史" width="520"> | <img src="docs/screenshots/02-goal.png" alt="Goal 学习目标" width="520"> |
+| **Learning · Cards 学习卡片** | **翻面查看释义与评分** |
+| <img src="docs/screenshots/03-learning-cards.png" alt="Learning 卡片正面" width="520"> | <img src="docs/screenshots/04-learning-cards-meaning.png" alt="Learning 卡片背面" width="520"> |
+| **Learning · Practice 练习** | **Learning · Mistakes 错题本** |
+| <img src="docs/screenshots/05-learning-practice.png" alt="Learning Practice" width="520"> | <img src="docs/screenshots/06-learning-mistakes.png" alt="Learning Mistakes" width="520"> |
+| **Dictionary 本地词典** | **模型设置** |
+| <img src="docs/screenshots/07-dictionary.png" alt="Dictionary 本地词典" width="520"> | <img src="docs/screenshots/08-model-settings.png" alt="模型设置" width="520"> |
 
-## 本地运行桌面软件
+---
 
-环境：Windows 10/11 x64、Node.js 26+（开发时使用 Node 26.13.1）。
+## 主要功能
+
+### 📖 History · 划词历史
+
+- 自动保存每一次查过的单词、短语和句子，按时间倒序整理。
+- 支持搜索、按 `All / Words / Phrases / Sentences` 筛选。
+- 右侧详情显示音标、释义、例句、当时语境、来源，支持 `Copy result` 一键复制。
+- 支持选择模式：全选、取消全选、批量删除；单词和词组可以右键 **制作单词卡片** 或 **删除**。
+- 制作卡片优先使用本地词典的真实音标、释义和例句；本地词典没有收录时，自动使用 History 中保存的 AI 翻译结果与语境生成卡片，不额外消耗 AI 调用次数。
+
+### 🧠 Learning · 学习卡片
+
+Learning 页面为全英文学习界面，分为三个页签：
+
+- **Cards**：每天根据 History 和你的 Goal，由 AI 选出最多 10 个新词/短语生成卡片；卡片使用本地词典的真实数据。点击卡片或按空格翻面，按 `1–4` 或点击四档评分：`Again / Hard / Good / Easy`；支持 `Too easy / Skip`、发音朗读和右侧 `Today` 进度卡。
+- **Practice**：先做全部选择题（看英文选中文释义），再做全部拼写题（看中文拼写英文）。拼写阶段右侧进度卡会用 `••••••` 遮住答案；答错自动进入错题本并获得更高复习优先级。
+- **Mistakes**：只收集 Practice 中的错题，显示你的答案与正确答案；可以单条 `Mark mastered`，或 `Clear all` 一键清空。
+
+记忆调度采用 FSRS 风格算法，认词和拼写分别记录熟练度；短语卡片只考选择题，不考拼写。
+
+### 🎯 Goal · 学习目标
+
+填写你的英语学习目标（最多 1000 字），也可以直接从模板开始。保存后会用于每日学习卡片的选词，并保存在本地数据库中。
+
+### 📚 Dictionary · 本地词典
+
+- 显示本地词典的条目数、别名数、搭配数和占用大小。
+- 支持添加新的 **MDX** 或 **SQLite** 词典文件，也支持扫描文件夹批量添加。
+- 点击词典卡片可选中；右键可 **设为主词典** 或 **删除**。
+- 删除内置词典只会从软件中隐藏，不会删除原始文件；删除添加的词典只会删除应用管理的副本，不会碰你的原始文件。删除当前主词典时会自动回退到下一个可用词典。
+- 设置主词典或删除前会自动生成配置备份。
+- **添加新词典** 卡片始终排在其他词典卡片最后。
+
+本地词典完全离线查询；没有本地词典时，查词会走 AI 翻译。
+
+### 🤖 AI 模型设置
+
+- 预置多家供应商模板：OpenCode Go（默认推荐）、DeepSeek、Kimi / Kimi Code、MiniMax、阿里云百炼、智谱 BigModel，也支持创建自定义供应商。
+- 支持 `OpenAI Chat Completions` 与 `Anthropic Messages` 两种 API 格式，可填写 Base URL、API 格式、API Key，管理模型列表并选择全局默认模型。
+- API Key 使用 Windows 系统加密存储，数据库只记录“是否已保存 Key”；界面默认掩码，点击眼睛可临时查看。
+- 支持测试连接，错误提示会区分鉴权失败、地址/格式错误、限流、超时和网络问题；连接级网络失败会自动重试一次。
+
+### 🔌 浏览器扩展 · 网页划词
+
+Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英文后可：
+
+- **Copy**：复制原文
+- **Translation**：翻译（有本地词典时优先查词典）
+- **Explain**：用 AI 讲解词义和用法
+- **Ask AI**：继续追问
+
+每次查询都会自动写入 Mira 的 History。
+
+### 🖥️ 托盘、备份与稳定性
+
+- 点击窗口关闭按钮会最小化到系统托盘，桥接继续运行；右键托盘图标可重新打开或 **退出**。
+- 设置 → 数据：支持 **开机自动启动**、手动 **备份数据库**、查看备份列表并一键恢复；恢复前会自动再备份当前数据库并重新加载界面。
+- 异常退出后再次启动，会提示从最近备份恢复或继续使用。
+- 日志中的 API Key、Bearer Token、桥接 Token 自动脱敏，超过 2 MB 自动轮转。
+- 桥接只监听 `127.0.0.1`，除健康检查外都需要 Bearer Token，并校验扩展来源。
+
+---
+
+## 系统要求与运行环境
+
+| 项目 | 要求 |
+| --- | --- |
+| 操作系统 | **Windows 10 / 11（64 位）**；macOS、Linux 暂不支持 |
+| 安装版 / 便携版 | 无需安装 Node.js，解压或安装后直接运行 |
+| 源码运行 / 自行打包 | Node.js **26 或更高版本** + npm |
+| 浏览器扩展 | Microsoft Edge 或 Google Chrome（Manifest V3） |
+| 语音朗读 | Windows 自带英文语音（SAPI en-US） |
+| 自定义 MDX 词典导入（可选） | Python 3.11+，并安装 `scripts/requirements.txt` 中的依赖（`readmdict`、`beautifulsoup4`、`lxml`）；导入 SQLite 词典不需要 Python |
+| AI 功能（可选） | 需要网络和你在对应供应商申请的 API Key；不配置时仍可手动使用本地词典与本地学习数据 |
+
+---
+
+## 安装 Mira
+
+### 方式一：使用安装包（推荐）
+
+如果你拿到的文件是 `Mira-Setup-1.00.0.exe`：
+
+1. 双击 `Mira-Setup-1.00.0.exe`。
+2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
+3. 安装程序会自动把 Mira 解压安装到 `%LOCALAPPDATA%\Programs\Mira`，并在**桌面**和**开始菜单**创建 **Mira** 快捷方式。
+4. 安装完成后会自动启动 Mira。之后双击桌面的 **Mira** 图标即可打开。
+
+> 以后更新版本时，重新运行新版本安装包即可，原有学习数据保存在数据目录中，不会被覆盖。
+
+### 方式二：使用便携版压缩包
+
+如果你拿到的文件是 `Mira-v1.00.0-win-x64.zip`：
+
+1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
+2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
+3. 请保留整个文件夹，不要只把 `Mira.exe` 单独复制出来。
+
+便携版不会创建桌面快捷方式；你可以右键 `Mira.exe` → 发送到 → 桌面快捷方式。
+
+### 方式三：从源码运行或自行生成安装包
+
+适合想自己构建或修改源码的用户：
+
+1. 安装 **Node.js 26+**：前往 [nodejs.org](https://nodejs.org/) 下载 Windows Installer（64 位）并按提示安装。
+2. 下载本项目源码（GitHub 页面 → `Code` → `Download ZIP`，或使用 `git clone`）。
+3. 在项目根目录打开 **PowerShell**，运行：
 
 ```powershell
 cd apps\desktop
 npm install
-npm test        # 自动检查
-npm start       # 启动独立窗口
+npm start
 ```
 
-- **数据目录**：默认 `%APPDATA%\EnglishLearning\`（`english-learning.sqlite`、`logs\app.log`、`backups\`）；可由环境变量 `ENGLISH_LEARNING_DATA_DIR` 指向任意其它盘/目录。
-- **旧版数据导入**：首次打开且本地无历史时，History 页会提示导入旧版 OpenCode 记录（导入前自动热备份旧库并核对事件、聚合、Goal、Token）；也可运行 `cd apps\desktop && npm run import-legacy`。重复导入会被拒绝。
-- **本地词典**：可选但推荐。把 MDX 词典导入为 `data/dictionaries/dictionary.sqlite`（git 忽略，不随仓库分发），导入脚本与说明见 [docs/dictionaries.md](docs/dictionaries.md)。词典只读、短连接查询，不上传网络。
-- **本地桥接**：软件启动后在 `127.0.0.1:37821` 启动桥接（端口被占用时顺延），关闭软件即停止；Pairing 页显示真实状态、Bridge URL 与配对 Token（默认掩码，点击眼睛显示，离开页面/失焦重新遮罩）。
-
-## 浏览器扩展配对
-
-1. 在 Edge / Chrome 打开 `edge://extensions` 或 `chrome://extensions`，开启开发人员模式，选择“加载解压缩的扩展”并选中仓库里的 `packages/extension`。
-2. 启动桌面软件，打开左侧 **Pairing** 页，复制 **Bridge URL** 与 **Token**（点眼睛显示后复制）。
-3. 在扩展选项页填入并点击“保存并测试连接”；之后在任意 http/https 网页划选英文即可使用。
-
-## 数据与安全
-
-- 所有学习历史、目标、设置保存在本机 SQLite；不联网、不做云同步。
-- 日志中的 API Key、Bearer Token、32 位桥接 Token 自动脱敏；数据库/日志/备份不提交仓库。
-- 旧版备份只保留在本地 `backups/`；`data/`、`docs/local/` 等均被 git 忽略。
-- 浏览器扩展划词协议只监听 `127.0.0.1`，除 `/v1/health` 外需要 Bearer Token，并限制扩展 Origin。
-
-## 测试
+4. 运行测试（可选）：
 
 ```powershell
 cd apps\desktop
 npm test
 ```
 
-覆盖：本地 SQLite 建表/WAL/串行写入、旧数据导入备份与核对/拒重复、History 查询/搜索/筛选、旧 store 聚合与 2000 条上限、损坏数据降级、日志脱敏、桥接翻译与数据库备份、桥接写入通知、Goal/词典/模型设置/扩展 AI 运行时/Pairing/代理、Learning FSRS 调度与每日选词、Practice 排题与上限、错题本与重启持久化。
+5. 生成 Windows 安装包与便携版（可选）：
+
+```powershell
+# 在项目根目录执行
+node scripts\package-windows.mjs
+```
+
+生成的文件位于 `dist\`：
+
+- `dist\Mira-v1.00.0-win-x64\`：便携版目录，双击里面的 `Mira.exe`
+- `dist\Mira-v1.00.0-win-x64.zip`：便携版压缩包
+- `dist\Mira-Setup-1.00.0.exe`：自解压安装包
+
+可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。
+
+> 公开仓库不包含本地词典数据库。如果本机存在 `data\dictionaries\dictionary.sqlite`，打包时会自动复制进安装包；否则可在软件运行后到 Dictionary 页面自行添加 SQLite / MDX 词典，或参考 [docs/dictionaries.md](docs/dictionaries.md)。
+
+---
+
+## 快速上手
+
+### 第 1 步：设置学习目标
+
+打开 Mira，点击左侧 **Goal**，写下你的英语目标（或点击一个模板），点击 **保存目标**。
+
+### 第 2 步：配置 AI（可选）
+
+如果只使用本地词典和本地卡片，可以跳过这一步。需要 AI 翻译、讲解、追问或每日自动选卡时：
+
+1. 点击左下角 **设置** → **模型设置**。
+2. 在左侧选择预置供应商（默认推荐 **OpenCode Go**），或点击右上角 **＋ 添加供应商** 创建自定义供应商。
+3. 在右侧填写或确认 `Base URL`、`API 格式`，粘贴你从供应商控制台获取的 **API Key**（不要使用别人的 Key）。
+4. 点击 **保存 Key**，再点击 **测试连接**。
+5. 在顶部 **默认模型** 下拉框中选择一个可用模型。
+
+> API Key 只保存在本机，并通过 Windows 安全存储加密；不会提交到仓库，也不会写进日志。
+
+### 第 3 步：安装并配对浏览器扩展
+
+1. 确认你已下载本项目源码（扩展位于 `packages\extension` 文件夹）。
+2. 在 Edge 地址栏输入 `edge://extensions`（或 Chrome 输入 `chrome://extensions`）并回车。
+3. 打开右上角 **开发人员模式**。
+4. 点击 **加载解压缩的扩展**，选择项目里的 `packages\extension` 文件夹。
+5. 启动 Mira，点击左侧 **Pairing** 页面：
+   - 复制 **Bridge URL**（默认 `http://127.0.0.1:37821`）
+   - 点击 Token 右侧的眼睛按钮显示 **配对 Token**，再复制 Token
+6. 在浏览器扩展列表中找到 Mira 扩展，打开它的选项页，把 Bridge URL 和 Token 粘贴进去，点击 **保存并测试连接**。
+7. 打开或刷新任意网页，用鼠标划选英文，就会出现 Mira 的划词工具栏。
+
+> 如果网络代理导致扩展连不上 Mira：在 Mira 的 **Pairing** 页面查看「网络代理」卡片，点击 **确保本机直连**，把 `127.0.0.1` / `localhost` 加入代理直连名单，然后刷新旧网页重新划词。
+
+### 第 4 步：开始积累和使用 History
+
+1. 在网页上划选英文，点击 `Translation / Explain / Ask AI`，结果会自动保存到 Mira 的 **History**。
+2. 回到 Mira 的 History 页面：
+   - 顶部搜索框可搜索；点击 `All / Words / Phrases / Sentences` 筛选。
+   - 右键单词或词组可选择 **制作单词卡片** / **删除**。
+   - 点击右上角 **选择** 进入多选模式，可全选、批量制作卡片或批量删除。
+
+### 第 5 步：使用 Learning 学习卡片
+
+1. 点击左侧 **Learning**。
+2. 如果是当天第一次使用，在 Cards 页按界面提示生成今日卡片（每天最多 10 张新卡；短语最多 2 个，且比例不超过 20%）。
+3. 在 **Cards** 页：
+   - 点击卡片或按空格翻转
+   - 点击喇叭朗读单词
+   - 翻面后按 `1 Again / 2 Hard / 3 Good / 4 Easy` 评分，也可点击 `Too easy` 或 `Skip`
+   - 右侧 `Today` 显示今日队列和进度
+4. 切到 **Practice** 页：先完成全部选择题，再进入拼写题；答错的题会进入错题本，并在当前阶段内稍后重做。
+5. 切到 **Mistakes** 页：查看错题、`Mark mastered` 移除单条，或 `Clear all` 清空全部错题。
+
+### 第 6 步：管理本地词典（可选但推荐）
+
+1. 点击左侧 **Dictionary**。
+2. 点击 **添加新词典** 卡片：
+   - **选择词典文件**：支持 `.mdx`、`.sqlite`、`.sqlite3`、`.db`
+   - **扫描文件夹并全部添加**：批量扫描文件夹中的词典文件
+3. 导入 MDX 词典需要 Python 依赖，请先安装：
+
+```powershell
+pip install -r scripts\requirements.txt
+```
+
+4. 点击词典卡片选中，右键可 **设为主词典** 或 **删除**。
+5. 词典文件读取顺序为：主词典优先 → 其他词典直接词条 → 别名 → 简单词形还原 → 找不到时回退 AI。
+
+### 数据保存与备份
+
+- 默认数据目录：`%APPDATA%\Mira\`（包含本地数据库、日志和备份）。
+- 如果高级用户需要通过环境变量指定位置，可使用 `MIRA_DATA_DIR`（仍兼容旧的 `ENGLISH_LEARNING_DATA_DIR`）。
+- 设置 → **数据** 页面可以：
+  - 打开数据文件夹
+  - 开关 **开机自动启动**
+  - 点击 **备份数据库**
+  - 在备份列表点击 **恢复**（恢复前会自动备份当前数据库并重新加载界面）
+
+---
+
+## 关闭、卸载与数据清理
+
+### 如何真正退出 Mira
+
+- 点击窗口右上角 `×` 只会把 Mira 隐藏到系统托盘，浏览器扩展和本地桥接仍会继续工作。
+- 要完全退出：在任务栏右下角托盘找到 Mira 图标，右键选择 **退出**。
+
+### 卸载
+
+- **安装版**：先完全退出 Mira，然后删除桌面/开始菜单的 Mira 快捷方式，以及 `%LOCALAPPDATA%\Programs\Mira` 文件夹。
+- **便携版**：直接删除解压出来的文件夹。
+- 你的学习数据保存在 `%APPDATA%\Mira\`（或你通过 `MIRA_DATA_DIR` 指定的目录）；如确认不再需要，可在备份后手动删除该数据目录。
+
+---
+
+## 数据与隐私
+
+- 学习历史、Goal、设置、学习进度都保存在本机 SQLite 数据库，不上传到云端，也不做云同步。
+- AI 请求只会在你主动使用翻译/讲解/追问或生成学习卡片时，发送到你配置的 AI 供应商。
+- API Key 使用 Windows 系统加密存储，数据库只保存是否存在 Key；日志中的 API Key、Bearer Token、桥接 Token 会自动脱敏。
+- 本地桥接只监听 `127.0.0.1`，除 `/v1/health` 外均需要 Bearer Token，并限制浏览器扩展来源。
+- 本仓库通过 `.gitignore` 排除了 `node_modules/`、`dist/`、`data/`、日志、本地词典数据库、构建产物和本地测试数据；仓库中不包含任何个人学习记录、个人配置文件、API Key 或桥接 Token。
+- 修改词典主词典/删除词典、恢复数据库前，应用会自动创建备份。
+
+---
+
+## 常见问题（FAQ）
+
+**Q：浏览器扩展一直提示无法连接 Mira？**
+1. 确认 Mira 正在运行（窗口隐藏到托盘也可以）。
+2. 打开 Mira 的 **Pairing** 页面，确认 Bridge URL 与 Token，并复制最新值到扩展选项页。
+3. 如果开启了系统代理，点击 Pairing 页的 **确保本机直连**，然后刷新旧网页再划词。
+4. 如果端口被占用，Mira 会自动改用下一个端口；请以 Pairing 页面显示的 URL 为准，并重新填入扩展。
+5. 如果重新生成过 Token，旧 Token 会立即失效，需要重新配对。
+
+**Q：词典页显示没有可用词典 / 查词没有走词典？**
+- 本项目仓库不包含词典数据库文件。请到 **Dictionary** 页面添加你自己的 SQLite 或 MDX 词典；没有词典时查词会自动回退到 AI。
+- MDX 导入需要先安装 Python 依赖：`pip install -r scripts\requirements.txt`。
+
+**Q：Learning 显示 `No cards today` 或没有新卡片？**
+- Learning 的每日卡片来自你的 History。请先在网页划词或查一些英文，积累 History。
+- 每天最多生成 10 张新卡；当天生成后重启不会重复调用 AI 生成。
+- 如果没有配置默认模型/API Key，生成或 AI 功能会提示先到 **设置 → 模型设置** 配置。
+
+**Q：Windows 开机启动提示怎么处理？**
+- 如不需要开机自动启动，在设置 → 数据里取消勾选 **开机自动启动**，或在 Windows 的“启动应用”中关闭 Mira 即可；手动双击打开完全不受影响。
+
+**Q：点击关闭按钮后程序还在后台？**
+- 这是为了方便浏览器扩展持续使用：关闭按钮会把 Mira 隐藏到系统托盘。需要完全退出时，请右键托盘图标选择 **退出**。
+
+**Q：支持 macOS 或 Linux 吗？**
+- 不支持。Mira 目前是 Windows 10/11 64 位桌面软件。
+
+---
+
+## 目录结构
+
+```text
+apps/desktop/           Windows 桌面软件（Electron + 原生前端 + 本地 SQLite）
+  src/main.mjs          主进程：窗口、托盘、IPC、本地桥接
+  src/preload.cjs       安全暴露给页面的接口
+  src/core/             数据库、词典、学习调度、AI 适配、备份等核心逻辑
+  src/renderer/         页面界面与样式
+  test/                 单元测试
+packages/extension/     Edge / Chrome 划词扩展
+scripts/                词典导入、Windows 打包/安装、隐私扫描脚本
+docs/                   说明文档与界面截图
+```
+
+---
+
+## 许可证
+
+[MIT License](LICENSE)

@@ -710,7 +710,7 @@
     saved.appendChild(temp.firstElementChild)
     const label = dictionaryLabel || DICTIONARY_LABELS[dictionarySource] || "词典"
     const suffix = dictionarySource ? ` · ${label}` : ""
-    saved.appendChild(document.createTextNode(`Saved to English Learning${suffix}`))
+    saved.appendChild(document.createTextNode(`Saved to Mira${suffix}`))
     els.result.appendChild(saved)
   }
 

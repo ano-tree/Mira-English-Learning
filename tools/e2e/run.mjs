@@ -508,7 +508,7 @@ try {
   })
   assert.equal(defsStyle.listStyleType, "none", "UI-001: sense definitions must not show bullet markers")
   assert.equal(defsStyle.paddingLeft, "0px", "UI-001: no leftover marker indentation")
-  assert.match(await page.locator("#english-vocab-host .ev-result .ev-saved").textContent(), /Saved to English Learning · 牛津高阶/)
+  assert.match(await page.locator("#english-vocab-host .ev-result .ev-saved").textContent(), /Saved to Mira · 牛津高阶/)
   await page.screenshot({ path: path.join(shotDir, "07-dictionary-alias.png") })
   results.push("UI-001/UI-002: dictionary alias card has no sense bullets and hides the base-form hint")
 

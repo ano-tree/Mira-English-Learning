@@ -36,27 +36,39 @@ function tempDir(t: { after: (fn: () => void | Promise<void>) => void }, prefix:
   return dir
 }
 
-function event(id: string, text: string, type: "word" | "phrase" | "sentence", action = "translate"): HistoryEvent {
+function event(
+  id: string,
+  text: string,
+  type: "word" | "phrase" | "sentence",
+  action = "translate",
+  overrides: {
+    context?: { sentence?: string }
+    result?: Record<string, unknown>
+    createdAt?: string
+  } = {},
+): HistoryEvent {
+  const baseResult = {
+    kind: action === "explain" ? "explain" : action === "ask" ? "ask" : "translation",
+    text,
+    type,
+    headword: text,
+    translation: "preview",
+    markdown: action === "explain" ? "explain preview" : undefined,
+    question: action === "ask" ? "why?" : undefined,
+    senses: [{ partOfSpeech: "n.", definitions: ["preview"] }],
+    examples: [],
+    provider: "ai",
+    createdAt: "2026-12-20T08:00:00.000Z",
+  }
   return {
     id,
     text,
     normalized: text.toLowerCase(),
     type,
     action,
-    result: {
-      kind: action === "explain" ? "explain" : action === "ask" ? "ask" : "translation",
-      text,
-      type,
-      headword: text,
-      translation: "preview",
-      markdown: action === "explain" ? "explain preview" : undefined,
-      question: action === "ask" ? "why?" : undefined,
-      senses: [{ partOfSpeech: "n.", definitions: ["preview"] }],
-      examples: [],
-      provider: "ai",
-      createdAt: "2026-12-20T08:00:00.000Z",
-    },
-    createdAt: "2026-12-20T08:00:00.000Z",
+    ...(overrides.context ? { context: overrides.context } : {}),
+    result: { ...baseResult, ...(overrides.result || {}) },
+    createdAt: overrides.createdAt || "2026-12-20T08:00:00.000Z",
   } as unknown as HistoryEvent
 }
 
@@ -75,13 +87,14 @@ function fakeHistoryDictionary(): DictionaryLookup {
       if (key === "evolve") return make("evolve", "v.", "逐渐发展；进化", "Languages evolve over time.")
       if (key === "guideline") return make("guideline", "n.", "指导方针；准则", "Follow the guidelines.")
       if (key === "bound") return make("bound", "adj.", "一定会；受约束的", "You are bound to succeed.")
+      if (key === "look after") return make("look after", "phr.", "照顾", "She looks after her sister.")
       if (key === "serendipity") return make("serendipity", "n.", "意外发现珍奇事物的能力", "Pure serendipity.")
       return undefined
     },
   }
 }
 
-test("A1: createManualCards uses the local dictionary without AI, skips duplicates/missing/phrases, and History deletion keeps cards", async (t) => {
+test("A1: createManualCards prefers local dictionary, falls back to History AI translations for misses and phrases, skips duplicates/untranslated, and History deletion keeps cards", async (t) => {
   const tmp = tempDir(t, "el-a1-manual-")
   const database = new LocalDatabase(path.join(tmp, "app.sqlite"))
   t.after(() => database.close())
@@ -94,9 +107,37 @@ test("A1: createManualCards uses the local dictionary without AI, skips duplicat
       event("e2", "evolve", "word", "explain"),
       event("e3", "guideline", "word"),
       event("e4", "bound", "word"),
-      event("e5", "quixotic", "word"),
-      event("e6", "carry out", "phrase"),
+      event("e5", "quixotic", "word", "translate", {
+        context: { sentence: "The quixotic plan surprised everyone." },
+        result: {
+          headword: "quixotic",
+          translation: "不切实际的",
+          phonetic: { uk: "/kwɪkˈsɒtɪk/", us: "/kwɪkˈsɑːtɪk/" },
+          senses: [{ partOfSpeech: "adj.", definitions: ["不切实际的；异想天开的"] }],
+          examples: [{ en: "A quixotic idea.", zh: "一个不切实际的想法。" }],
+        },
+      }),
+      event("e6", "carry out", "phrase", "translate", {
+        context: { sentence: "They carried out the plan." },
+        result: {
+          headword: "carry out",
+          translation: "执行；实施",
+          senses: [],
+          examples: [],
+        },
+      }),
       event("e7", "This is a whole sentence.", "sentence"),
+      event("e8", "export-control", "word", "translate", {
+        context: { sentence: "New export-control rules took effect." },
+        result: {
+          headword: "export-control",
+          translation: "出口管制",
+          senses: [],
+          examples: [],
+        },
+      }),
+      event("e9", "look after", "phrase"),
+      event("e10", "opaque", "word", "explain"),
     ]),
   )
   // AI deck already contains evolve + guideline.
@@ -113,40 +154,112 @@ test("A1: createManualCards uses the local dictionary without AI, skips duplicat
   const manual = await createManualCards(
     database,
     dictionary,
-    ["evolve", "guideline", "bound", "quixotic", "carry out"],
+    [
+      "evolve",
+      "guideline",
+      "bound",
+      "quixotic",
+      "export-control",
+      "carry out",
+      "look after",
+      "opaque",
+      "this is a whole sentence.",
+    ],
     clock,
   )
-  assert.deepEqual(manual.created.map((card) => card.word), ["bound"])
+  assert.deepEqual(
+    manual.created.map((card) => card.word),
+    ["bound", "quixotic", "export-control", "carry out", "look after"],
+  )
   assert.deepEqual(manual.existing.map((card) => card.word).sort(), ["evolve", "guideline"])
-  assert.deepEqual(manual.missing, ["quixotic"])
-  assert.deepEqual(manual.skipped, ["carry out"])
+  assert.deepEqual(manual.needsTranslation, ["opaque"])
+  assert.deepEqual(manual.skipped, ["This is a whole sentence."])
   assert.equal(manual.existing.find((card) => card.word === "evolve")?.id, aiEvolveId, "AI card is not overwritten")
 
   const rows = await database.read((db) =>
-    db.prepare("SELECT id, word, origin, ipa_uk, source_label, senses_json, examples_json FROM learning_cards ORDER BY word").all(),
+    db
+      .prepare(
+        "SELECT id, word, type, origin, ipa_uk, source_label, senses_json, examples_json FROM learning_cards ORDER BY word",
+      )
+      .all(),
   ) as Array<Record<string, unknown>>
-  assert.equal(rows.length, 3)
-  const boundRow = rows.find((row) => row.word === "bound")!
+  assert.equal(rows.length, 7)
+  const rowByWord = new Map(rows.map((row) => [String(row.word), row]))
+  const boundRow = rowByWord.get("bound")!
   assert.equal(boundRow.origin, "manual")
+  assert.equal(boundRow.type, "word")
   assert.equal(boundRow.ipa_uk, "/bound/")
   assert.equal(boundRow.source_label, "Oxford Advanced Learner's")
   assert.match(String(boundRow.senses_json), /一定会/)
   assert.match(String(boundRow.examples_json), /bound to succeed/)
-  assert.equal(rows.find((row) => row.word === "evolve")!.origin, "ai")
-  const boundSkills = await database.read((db) =>
-    db.prepare("SELECT skill FROM learning_skills WHERE card_id = ? ORDER BY skill").all(boundRow.id),
-  ) as Array<{ skill: string }>
-  assert.deepEqual(boundSkills.map((row) => row.skill), ["recognition", "spelling"])
+  assert.equal(rowByWord.get("evolve")!.origin, "ai")
 
-  // Manual card enters today's Practice plan (both choice and spelling).
+  const quixoticRow = rowByWord.get("quixotic")!
+  assert.equal(quixoticRow.origin, "manual")
+  assert.equal(quixoticRow.type, "word")
+  assert.equal(quixoticRow.ipa_uk, "/kwɪkˈsɒtɪk/")
+  assert.equal(quixoticRow.source_label, "AI 翻译（History）")
+  assert.match(String(quixoticRow.senses_json), /异想天开/)
+  assert.match(String(quixoticRow.examples_json), /A quixotic idea/)
+  assert.match(String(quixoticRow.examples_json), /quixotic plan surprised/)
+
+  const exportControlRow = rowByWord.get("export-control")!
+  assert.equal(exportControlRow.origin, "manual")
+  assert.equal(exportControlRow.type, "word")
+  assert.equal(exportControlRow.source_label, "AI 翻译（History）")
+  assert.match(String(exportControlRow.senses_json), /出口管制/)
+  assert.match(String(exportControlRow.examples_json), /export-control rules/)
+
+  const carryOutRow = rowByWord.get("carry out")!
+  assert.equal(carryOutRow.origin, "manual")
+  assert.equal(carryOutRow.type, "phrase")
+  assert.equal(carryOutRow.source_label, "AI 翻译（History）")
+  assert.match(String(carryOutRow.senses_json), /执行；实施/)
+  assert.match(String(carryOutRow.examples_json), /carried out the plan/)
+
+  const lookAfterRow = rowByWord.get("look after")!
+  assert.equal(lookAfterRow.origin, "manual")
+  assert.equal(lookAfterRow.type, "phrase")
+  assert.equal(lookAfterRow.source_label, "Oxford Advanced Learner's", "dictionary hit wins for phrases too")
+  assert.match(String(lookAfterRow.senses_json), /照顾/)
+
+  const skillsFor = async (cardId: unknown) =>
+    (await database.read((db) =>
+      db.prepare("SELECT skill FROM learning_skills WHERE card_id = ? ORDER BY skill").all(String(cardId)),
+    )) as Array<{ skill: string }>
+  assert.deepEqual((await skillsFor(boundRow.id)).map((row) => row.skill), ["recognition", "spelling"])
+  assert.deepEqual((await skillsFor(quixoticRow.id)).map((row) => row.skill), ["recognition", "spelling"])
+  assert.deepEqual((await skillsFor(exportControlRow.id)).map((row) => row.skill), ["recognition"], "hyphenated words skip spelling")
+  assert.deepEqual((await skillsFor(carryOutRow.id)).map((row) => row.skill), ["recognition"], "phrases are choice-only")
+  assert.deepEqual((await skillsFor(lookAfterRow.id)).map((row) => row.skill), ["recognition"], "phrases are choice-only")
+
+  // Manual cards enter today's Practice plan; spelling only for spellable word cards.
   const state = await getLearningState(database, clock)
   assert.ok(state.practicePlan.choiceCardIds.includes(String(boundRow.id)))
   assert.ok(state.practicePlan.spellingCardIds.includes(String(boundRow.id)))
+  assert.ok(state.practicePlan.choiceCardIds.includes(String(exportControlRow.id)))
+  assert.ok(!state.practicePlan.spellingCardIds.includes(String(exportControlRow.id)))
+  assert.ok(state.practicePlan.choiceCardIds.includes(String(carryOutRow.id)))
+  assert.ok(!state.practicePlan.spellingCardIds.includes(String(carryOutRow.id)))
+  assert.ok(state.practicePlan.choiceCardIds.includes(String(lookAfterRow.id)))
+  assert.ok(!state.practicePlan.spellingCardIds.includes(String(lookAfterRow.id)))
 
   // Repeat creation does not duplicate or overwrite.
-  const repeat = await createManualCards(database, dictionary, ["bound", "evolve"], clock)
+  const repeat = await createManualCards(
+    database,
+    dictionary,
+    ["bound", "evolve", "quixotic", "export-control", "carry out", "look after"],
+    clock,
+  )
   assert.equal(repeat.created.length, 0)
-  assert.deepEqual(repeat.existing.map((card) => card.word).sort(), ["bound", "evolve"])
+  assert.deepEqual(repeat.existing.map((card) => card.word).sort(), [
+    "bound",
+    "carry out",
+    "evolve",
+    "export-control",
+    "look after",
+    "quixotic",
+  ])
 
   // Add one more manual card, then delete History entries: cards/snapshots survive History deletion.
   const existingEvents = await database.read((db) => readEvents(db))
@@ -164,7 +277,7 @@ test("A1: createManualCards uses the local dictionary without AI, skips duplicat
   const cardsAfterDelete = await database.read((db) =>
     db.prepare("SELECT id FROM learning_cards ORDER BY id").all(),
   ) as Array<{ id: string }>
-  assert.equal(cardsAfterDelete.length, 4, "History deletion must not delete learning card snapshots")
+  assert.equal(cardsAfterDelete.length, 8, "History deletion must not delete learning card snapshots")
   assert.ok(cardsAfterDelete.some((row) => row.id === aiEvolveId))
   assert.ok(cardsAfterDelete.some((row) => row.id === serendipityId))
   const emptyDelete = await database.write((db) => deleteHistoryEntries(db, ["not-there"]))

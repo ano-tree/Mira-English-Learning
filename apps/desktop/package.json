@@ -1,14 +1,15 @@
 {
-  "name": "english-learning-desktop",
-  "version": "0.22.0",
+  "name": "mira-desktop",
+  "version": "1.00.0",
   "private": true,
   "type": "module",
-  "description": "English Learning standalone desktop app (Electron).",
+  "description": "Mira standalone desktop vocabulary and learning app (Electron).",
   "main": "src/main.mjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.ts",
     "import-legacy": "node scripts/import-legacy.mjs",
+    "package:win": "node ../../scripts/package-windows.mjs",
     "spike": "electron spike/main.cjs"
   },
   "devDependencies": {

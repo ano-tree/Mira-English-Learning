@@ -273,7 +273,7 @@ test("M3 AI adapter supports both API formats, auth styles and error classificat
   const lastOpenAi = requests.find((r) => r.url === "/openai/v1/chat/completions")
   assert.equal(lastOpenAi?.headers.authorization, `Bearer ${apiKey}`)
   assert.equal(lastOpenAi?.headers["x-opencode-session"], "session-1")
-  assert.match(String(lastOpenAi?.headers["user-agent"]), /^EnglishLearning\//)
+  assert.match(String(lastOpenAi?.headers["user-agent"]), /^Mira\//)
   assert.equal(lastOpenAi?.headers["x-api-key"], undefined)
   assert.equal((lastOpenAi?.body as { stream?: boolean }).stream, false)
 

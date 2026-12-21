@@ -142,14 +142,14 @@ function createLegacyDb(filePath: string): void {
 test("M1 paths, database schema and serialized writes", async (t) => {
   const tmp = tempDir(t, "el-m1-db-")
   const paths = ensureAppPaths({ APPDATA: tmp } as NodeJS.ProcessEnv)
-  assert.equal(paths.dataDir, path.join(tmp, "EnglishLearning"))
+  assert.equal(paths.dataDir, path.join(tmp, "Mira"))
   assert.ok(fs.existsSync(paths.logsDir))
   assert.ok(fs.existsSync(paths.backupsDir))
   assert.equal(
     resolveDataDir({ APPDATA: tmp, ENGLISH_LEARNING_DATA_DIR: path.join(tmp, "custom-data") } as NodeJS.ProcessEnv),
     path.join(tmp, "custom-data"),
   )
-  assert.equal(resolveAppPaths({ APPDATA: tmp } as NodeJS.ProcessEnv).dbPath, path.join(tmp, "EnglishLearning", "english-learning.sqlite"))
+  assert.equal(resolveAppPaths({ APPDATA: tmp } as NodeJS.ProcessEnv).dbPath, path.join(tmp, "Mira", "english-learning.sqlite"))
   assert.ok(APP_VERSION.length > 0)
 
   const database = new LocalDatabase(path.join(tmp, "app.sqlite"))
