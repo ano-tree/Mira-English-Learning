@@ -6,7 +6,7 @@
 
 **当前版本：v1.01.0** · [MIT License](LICENSE)
 
-**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe) · [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip) · [更新说明](#更新说明)
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe) · [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip)
 
 ---
 
@@ -337,48 +337,6 @@ packages/core/         桌面软件共用的核心模块（词典查询、桥接
 scripts/                词典导入、Windows 打包/安装、隐私扫描脚本
 docs/                   说明文档与界面截图
 ```
-
----
-
-## 更新说明
-
-### v1.01.0（2026-12-22）
-
-首次启动向导与使用向导版本：
-
-- **首次启动向导**：全新安装第一次启动自动进入 5 步向导：欢迎 → 连接 AI（默认推荐 DeepSeek，其他服务折叠）→ 本地词典（可跳过）→ 马上试一次 → 完成。
-- **不污染 History 的试用**：向导内 `Translate` / `Explain` 只显示真实预览，不写入 History；未配置 AI 且没有本地词典时给出明确提示，不会伪造结果。
-- **继续与恢复**：向导每一步即时保存；关闭窗口到托盘或完全退出后再次打开会继续未完成步骤；完成后不再自动弹出向导。
-- **老用户保护**：已有数据库、已有用户数据或检测到旧版 OpenCode 数据时不会弹首次向导；不修改数据库结构。
-- **设置 → 使用向导**：查看 AI / 本地词典 / 浏览器扩展 / 学习目标状态，阅读 4 条使用教程，并可重新打开向导回放（不改变已完成状态）。
-- **浏览器扩展安装引导**：检测已安装的 Edge / Chrome 与默认浏览器，提供 3 步图文说明、打开扩展文件夹、复制路径；安装包与便携版附带仅含运行文件的扩展文件夹。
-- **扩展管理页地址引导**：由于 Chromium/Edge 不允许外部程序直接打开 `edge://extensions` / `chrome://extensions`，按钮改为复制对应地址并打开浏览器，再按 `Ctrl+L`、`Ctrl+V` 粘贴回车进入。
-- 浏览器扩展本体未改动，保持原版本。
-
-### v1.00.1（2026-12-21）
-
-性能瘦身与问题修复版本：
-
-- **安装包与内存优化**：Windows 安装包从约 151 MiB 降至约 86 MiB；新增便携 zip 压缩优化；后台常驻内存明显下降（托盘隐藏时释放界面渲染进程），朗读 PowerShell 改为按需启动并在闲置后自动退出；History 长列表分片渲染。
-- **API Key 兼容修复**：固定 Electron 加密配置目录，不再因软件改名导致旧 Key 无法解密；自动从旧配置目录迁移并尽量恢复已保存的 API Key；无法解密的 Key 会明确提示重新填写，不再错误显示“已保存”；数据库恢复后自动校验 Key 状态。
-- **Learning 进度保持**：关闭窗口到托盘再打开时，保留 Practice 当前题目/拼写输入/已答进度、Cards 队列与翻面状态等 Learning 会话，不再从头开始。
-- **Dictionary 空状态修复**：未安装本地词典时不再显示三张空的牛津/韦氏/搭配卡片，改为清晰的“尚未添加本地词典”空状态，并保留“修改默认路径”和“添加新词典”入口。
-- 浏览器扩展保持原版本、不随此版本改动。
-
-### v1.00.0（2026-12-21）
-
-首个正式版本：
-
-- 独立 Windows 桌面软件，Quiet Folio 风格界面，本地 SQLite 保存 History、Goal、学习进度与设置。
-- 浏览器划词扩展：Copy / Translation / Explain / Ask AI，所有查询自动写入 History。
-- History 搜索、类型筛选、详情、Copy result、选择模式批量制卡/删除、右键制卡/删除。
-- Learning 全英文学习模块：每日最多 10 张 AI 选词卡片、FSRS 风格复习、3D 翻面、语音朗读、Practice（先选择题后拼写）、Mistakes 错题本。
-- Dictionary 本地词典：支持添加 MDX / SQLite 词典、设为主词典、删除/回退、配置备份；“添加新词典”卡片始终排在最后。
-- 手动制作卡片支持单词与词组；本地词典未收录时自动使用 History 中保存的 AI 翻译结果与语境，不额外消费 AI 调用。
-- 多供应商模型设置（OpenCode Go、DeepSeek、Kimi、MiniMax、阿里云百炼、智谱 BigModel 及自定义），API Key 使用 Windows 安全存储加密，支持测试连接与网络重试。
-- Pairing 配对、Token 显示/复制/重新生成、扩展心跳、端口占用提示与系统代理直连修复。
-- 系统托盘、开机自动启动、数据库备份/恢复、异常退出恢复提示、日志自动轮转与脱敏。
-- 提供 Windows 安装包与便携版 zip，支持中文界面的完整安装/卸载/备份说明。
 
 ---
 
