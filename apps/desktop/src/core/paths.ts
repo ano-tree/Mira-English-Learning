@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 export const REPO_ROOT = path.resolve(HERE, "../../../..")
-export const APP_VERSION = "1.01.0"
+export const APP_VERSION = "1.01.1"
 
 export interface AppPaths {
   dataDir: string

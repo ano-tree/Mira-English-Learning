@@ -5,6 +5,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { buildUninstaller } from "./uninstaller/build-uninstaller.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.resolve(HERE, "..")
@@ -147,6 +148,20 @@ async function main() {
     }
   }
   const extensionIncluded = extensionFiles.includes("manifest.json")
+
+  // Compile the standalone .NET Framework uninstaller next to Mira.exe (installed by Uninstall Mira.lnk/registry).
+  let uninstaller = null
+  try {
+    uninstaller = buildUninstaller({
+      repoRoot: REPO,
+      outPath: path.join(productDir, "Uninstall Mira.exe"),
+      version,
+    })
+    console.log(`[package] uninstaller built -> ${uninstaller.path} (${uninstaller.bytes} bytes)`)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+
   writeFile(
     path.join(appRoot, "package.json"),
     JSON.stringify(
@@ -264,6 +279,9 @@ async function main() {
     pythonDepsIncluded,
     extensionIncluded,
     extensionFiles,
+    uninstallerBuilt: Boolean(uninstaller),
+    uninstallerFile: uninstaller ? uninstaller.path : null,
+    uninstallerBytes: uninstaller ? uninstaller.bytes : 0,
     installerBuilt,
     setupExePath: installerBuilt ? setupExePath : null,
     setupExeBytes: installerBuilt && fs.existsSync(setupExePath) ? fs.statSync(setupExePath).size : 0,

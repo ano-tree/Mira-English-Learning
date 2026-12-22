@@ -4,9 +4,9 @@
 
 界面采用 Quiet Folio（静页本）纸页风格，数据保存在你自己的电脑里。
 
-**当前版本：v1.01.0** · [MIT License](LICENSE)
+**当前版本：v1.01.1** · [MIT License](LICENSE)
 
-**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe) · [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip)
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.01.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.1/Mira-Setup-1.01.1.exe) · [Mira-v1.01.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.1/Mira-v1.01.1-win-x64.zip)
 
 ---
 
@@ -117,9 +117,9 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式一：使用安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.01.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.1/Mira-Setup-1.01.1.exe)（或使用你已有的同名文件）：
 
-1. 双击 `Mira-Setup-1.01.0.exe`。
+1. 双击 `Mira-Setup-1.01.1.exe`。
 2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
 3. 安装程序会自动把 Mira 解压安装到 `%LOCALAPPDATA%\Programs\Mira`，并在**桌面**和**开始菜单**创建 **Mira** 快捷方式。
 4. 安装完成后会自动启动 Mira。之后双击桌面的 **Mira** 图标即可打开。
@@ -128,7 +128,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式二：使用便携版压缩包
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.01.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.1/Mira-v1.01.1-win-x64.zip)（或使用你已有的同名文件）：
 
 1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
 2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
@@ -166,9 +166,9 @@ node scripts\package-windows.mjs
 
 生成的文件位于 `dist\`：
 
-- `dist\Mira-v1.01.0-win-x64\`：便携版目录，双击里面的 `Mira.exe`
-- `dist\Mira-v1.01.0-win-x64.zip`：便携版压缩包
-- `dist\Mira-Setup-1.01.0.exe`：自解压安装包
+- `dist\Mira-v1.01.1-win-x64\`：便携版目录，双击里面的 `Mira.exe`
+- `dist\Mira-v1.01.1-win-x64.zip`：便携版压缩包
+- `dist\Mira-Setup-1.01.1.exe`：自解压安装包
 
 可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。浏览器扩展文件夹（仅运行文件，不含任何个人配置或密钥）始终会打包到 `resources\app\extension`。
 
@@ -277,9 +277,12 @@ pip install -r scripts\requirements.txt
 
 ### 卸载
 
-- **安装版**：先完全退出 Mira，然后删除桌面/开始菜单的 Mira 快捷方式，以及 `%LOCALAPPDATA%\Programs\Mira` 文件夹。
-- **便携版**：直接删除解压出来的文件夹。
-- 你的学习数据保存在 `%APPDATA%\Mira\`（或你通过 `MIRA_DATA_DIR` 指定的目录）；如确认不再需要，可在备份后手动删除该数据目录。
+- **安装版**：打开 Windows **设置 → 应用 → 已安装的应用 → Mira → 卸载**，或从开始菜单 `Mira` 文件夹运行 **Uninstall Mira**。卸载器会自动关闭正在运行的 Mira，并提供两个选项：
+  - **卸载（保留学习数据）**：只删除程序文件、快捷方式和卸载登记，保留 History、Goal、设置和词典。
+  - **卸载并删除全部本地数据**：在卸载程序后永久删除 `%APPDATA%\Mira`、`%APPDATA%\mira-desktop` 以及 `MIRA_DATA_DIR` / `ENGLISH_LEARNING_DATA_DIR` 指向的 Mira 数据目录；需要二次确认，并在确认页列出具体路径。为安全起见，未检测到 Mira 数据的自定义目录或系统敏感路径不会被自动删除。
+- 卸载器不会自动卸载浏览器里的 Mira 扩展，也不会修改浏览器配置；请自行在 Edge / Chrome 的扩展管理页移除 Mira 扩展。
+- **便携版**：可直接从 `Uninstall Mira.exe` 卸载选定的程序目录，或直接删除解压出来的文件夹。
+- 卸载器只清理 HKCU 下的卸载登记、指向当前安装目录的快捷方式和安装目录本身；不会删除旧版 OpenCode 数据、原始词典文件或其他目录中的便携版 Mira。
 
 ---
 
