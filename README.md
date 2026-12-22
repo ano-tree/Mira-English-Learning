@@ -4,9 +4,9 @@
 
 界面采用 Quiet Folio（静页本）纸页风格，数据保存在你自己的电脑里。
 
-**当前版本：v1.00.1** · [MIT License](LICENSE)
+**当前版本：v1.01.0** · [MIT License](LICENSE)
 
-**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.00.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-Setup-1.00.1.exe) · [Mira-v1.00.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-v1.00.1-win-x64.zip) · [更新说明](#更新说明)
+**下载安装包**：[GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) · [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe) · [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip) · [更新说明](#更新说明)
 
 ---
 
@@ -87,6 +87,16 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 - 日志中的 API Key、Bearer Token、桥接 Token 自动脱敏，超过 2 MB 自动轮转。
 - 桥接只监听 `127.0.0.1`，除健康检查外都需要 Bearer Token，并校验扩展来源。
 
+### 🧭 首次启动向导与「使用向导」
+
+- 全新安装第一次打开 Mira 时会进入首次启动向导：**欢迎 → 连接 AI（默认推荐 DeepSeek）→ 本地词典（可跳过）→ 马上试一次 → 完成**。
+- AI 步骤只显示供应商选择、API Key 输入、测试连接和获取 Key 链接；`Base URL`、`API 格式`、模型列表仍只在 设置 → 模型设置 中显示。
+- 试用步骤只在向导里预览真实结果，**不会写入 History**；没有配置 AI 也没有本地词典时会明确提示，不会伪造结果。
+- 中途关闭窗口到托盘或完全退出后再次打开，会继续上次未完成的步骤；完成后不会反复弹出向导。
+- 老用户升级或已有数据不会被首次向导打断；旧版 OpenCode 数据也沿用原来的导入入口。
+- 设置中新增 **使用向导** 页：随时查看 AI / 本地词典 / 浏览器扩展 / 学习目标状态、阅读使用教程，或主动重新打开向导回放（不会改变已完成状态）。
+- 安装包已附带浏览器扩展文件夹；向导和引导页提供 3 步加载说明，以及 **复制地址并打开 Edge / Chrome / 打开扩展文件夹 / 复制路径** 按钮（浏览器出于安全限制不能让外部程序直接打开 `edge://extensions`，所以按钮会复制扩展页地址并打开浏览器，再在地址栏按 `Ctrl+L`、`Ctrl+V` 粘贴回车）。自动配对将在后续版本提供，目前仍按 Pairing 页的 Bridge URL 与 Token 手动配对。
+
 ---
 
 ## 系统要求与运行环境
@@ -107,9 +117,9 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式一：使用安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.00.1.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-Setup-1.00.1.exe)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-Setup-1.01.0.exe](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-Setup-1.01.0.exe)（或使用你已有的同名文件）：
 
-1. 双击 `Mira-Setup-1.00.1.exe`。
+1. 双击 `Mira-Setup-1.01.0.exe`。
 2. 如果 Windows 弹出 SmartScreen 提示（提示“Windows 已保护你的电脑”），点击 **更多信息 → 仍要运行**。当前安装包没有购买商业代码签名，这属于正常提示。
 3. 安装程序会自动把 Mira 解压安装到 `%LOCALAPPDATA%\Programs\Mira`，并在**桌面**和**开始菜单**创建 **Mira** 快捷方式。
 4. 安装完成后会自动启动 Mira。之后双击桌面的 **Mira** 图标即可打开。
@@ -118,7 +128,7 @@ Mira 自带一个适用于 Edge / Chrome 的划词扩展，划选网页上的英
 
 ### 方式二：使用便携版压缩包
 
-前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.00.1-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.00.1/Mira-v1.00.1-win-x64.zip)（或使用你已有的同名文件）：
+前往 [GitHub Releases](https://github.com/ano-tree/Mira-English-Learning/releases/latest) 下载 [Mira-v1.01.0-win-x64.zip](https://github.com/ano-tree/Mira-English-Learning/releases/download/v1.01.0/Mira-v1.01.0-win-x64.zip)（或使用你已有的同名文件）：
 
 1. 右键压缩包 → **全部解压缩**，解压到一个固定文件夹（例如 `D:\Apps\Mira`）。
 2. 进入解压后的文件夹，双击 `Mira.exe` 即可运行。
@@ -156,17 +166,27 @@ node scripts\package-windows.mjs
 
 生成的文件位于 `dist\`：
 
-- `dist\Mira-v1.00.1-win-x64\`：便携版目录，双击里面的 `Mira.exe`
-- `dist\Mira-v1.00.1-win-x64.zip`：便携版压缩包
-- `dist\Mira-Setup-1.00.1.exe`：自解压安装包
+- `dist\Mira-v1.01.0-win-x64\`：便携版目录，双击里面的 `Mira.exe`
+- `dist\Mira-v1.01.0-win-x64.zip`：便携版压缩包
+- `dist\Mira-Setup-1.01.0.exe`：自解压安装包
 
-可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。
+可选参数：`--no-dictionary` 不打包本地词典；`--no-installer` 只生成便携版和 zip；`--python-deps <目录>` 打包自定义 MDX 解析所需的 Python 依赖。浏览器扩展文件夹（仅运行文件，不含任何个人配置或密钥）始终会打包到 `resources\app\extension`。
 
 > 公开仓库和 Release 下载包**不内置第三方版权词典**，安装即可使用全部学习功能；如需离线词典，请在 Dictionary 页面添加你自己的 SQLite / MDX 词典，或参考 [docs/dictionaries.md](docs/dictionaries.md)。从源码打包时，若你本机存在 `data\dictionaries\dictionary.sqlite` 并想打进本地安装包，脚本会自动复制。
 
 ---
 
 ## 快速上手
+
+### 第 0 步：首次启动向导
+
+第一次打开 Mira 会自动进入欢迎页，按 5 步完成基础配置即可：
+
+1. **欢迎** → 点击 **开始使用**。
+2. **连接 AI 服务**：默认推荐 **DeepSeek**；点击 **获取 API Key** 去官网申请，粘贴 Key 后点 **测试并继续**。成功后会自动选好默认模型。也可以点 **使用其他 AI 服务** 切换，或先点 **稍后设置**。
+3. **本地词典**（可选）：可点击 **选择词典文件** 添加自己的 SQLite / MDX 词典，或点 **稍后再说** 跳过。
+4. **马上试一次**：输入英文单词或句子，点 `Translate` 或 `Explain` 预览真实结果；预览不会写入 History。
+5. **完成**：确认状态清单，点击 **开始使用 Mira** 进入 History。之后可从 **设置 → 使用向导** 随时再看教程或重新打开向导。
 
 ### 第 1 步：设置学习目标
 
@@ -186,15 +206,18 @@ node scripts\package-windows.mjs
 
 ### 第 3 步：安装并配对浏览器扩展
 
-1. 确认你已下载本项目源码（扩展位于 `packages\extension` 文件夹）。
-2. 在 Edge 地址栏输入 `edge://extensions`（或 Chrome 输入 `chrome://extensions`）并回车。
-3. 打开右上角 **开发人员模式**。
-4. 点击 **加载解压缩的扩展**，选择项目里的 `packages\extension` 文件夹。
-5. 启动 Mira，点击左侧 **Pairing** 页面：
+Mira 安装包和便携版已附带扩展文件夹，安装后可直接在软件里操作：
+
+1. 打开首次向导完成页的 **连接浏览器扩展**，或进入 **设置 → 使用向导** 的「安装浏览器扩展」卡片。
+2. 点击 **复制地址并打开 Microsoft Edge** 或 **复制地址并打开 Google Chrome**：按钮会把对应扩展页地址（`edge://extensions` 或 `chrome://extensions`）复制到剪贴板并打开浏览器。在浏览器地址栏按 `Ctrl+L`，再按 `Ctrl+V` 粘贴并回车，就会进入扩展管理页；然后在右上角打开 **开发人员模式**。
+3. 点击 **打开扩展文件夹**（或 **复制路径**），在浏览器的 **加载解压缩的扩展** 文件选择框中选择该文件夹。
+   - 安装版 / 便携版：使用软件内置的 `extension` 文件夹（引导页会显示完整路径）。
+   - 从源码运行：对应项目里的 `packages\extension` 文件夹。
+4. 启动 Mira，点击左侧 **Pairing** 页面：
    - 复制 **Bridge URL**（默认 `http://127.0.0.1:37821`）
    - 点击 Token 右侧的眼睛按钮显示 **配对 Token**，再复制 Token
-6. 在浏览器扩展列表中找到 Mira 扩展，打开它的选项页，把 Bridge URL 和 Token 粘贴进去，点击 **保存并测试连接**。
-7. 打开或刷新任意网页，用鼠标划选英文，就会出现 Mira 的划词工具栏。
+5. 在浏览器扩展列表中找到 Mira 扩展，打开它的选项页，把 Bridge URL 和 Token 粘贴进去，点击 **保存并测试连接**。
+6. 打开或刷新任意网页，用鼠标划选英文，就会出现 Mira 的划词工具栏。
 
 > 如果网络代理导致扩展连不上 Mira：在 Mira 的 **Pairing** 页面查看「网络代理」卡片，点击 **确保本机直连**，把 `127.0.0.1` / `localhost` 加入代理直连名单，然后刷新旧网页重新划词。
 
@@ -318,6 +341,19 @@ docs/                   说明文档与界面截图
 ---
 
 ## 更新说明
+
+### v1.01.0（2026-12-22）
+
+首次启动向导与使用向导版本：
+
+- **首次启动向导**：全新安装第一次启动自动进入 5 步向导：欢迎 → 连接 AI（默认推荐 DeepSeek，其他服务折叠）→ 本地词典（可跳过）→ 马上试一次 → 完成。
+- **不污染 History 的试用**：向导内 `Translate` / `Explain` 只显示真实预览，不写入 History；未配置 AI 且没有本地词典时给出明确提示，不会伪造结果。
+- **继续与恢复**：向导每一步即时保存；关闭窗口到托盘或完全退出后再次打开会继续未完成步骤；完成后不再自动弹出向导。
+- **老用户保护**：已有数据库、已有用户数据或检测到旧版 OpenCode 数据时不会弹首次向导；不修改数据库结构。
+- **设置 → 使用向导**：查看 AI / 本地词典 / 浏览器扩展 / 学习目标状态，阅读 4 条使用教程，并可重新打开向导回放（不改变已完成状态）。
+- **浏览器扩展安装引导**：检测已安装的 Edge / Chrome 与默认浏览器，提供 3 步图文说明、打开扩展文件夹、复制路径；安装包与便携版附带仅含运行文件的扩展文件夹。
+- **扩展管理页地址引导**：由于 Chromium/Edge 不允许外部程序直接打开 `edge://extensions` / `chrome://extensions`，按钮改为复制对应地址并打开浏览器，再按 `Ctrl+L`、`Ctrl+V` 粘贴回车进入。
+- 浏览器扩展本体未改动，保持原版本。
 
 ### v1.00.1（2026-12-21）
 

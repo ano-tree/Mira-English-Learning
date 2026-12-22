@@ -1,4 +1,5 @@
 import electron from "electron"
+import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -89,6 +90,7 @@ let windowHiding = null
 let windowCreating = null
 let stateWaiter = null
 let reconcileProviderKeysImpl = null
+let onboardingBoot = null
 
 function sessionMarkerFile() {
   return path.join(paths.dataDir, "running.lock")
@@ -463,6 +465,105 @@ async function dictionaryReport() {
   })
 }
 
+function resolveExtensionDir() {
+  const candidates = [
+    path.join(app.getAppPath(), "extension"),
+    path.join(core.paths.REPO_ROOT, "extension"),
+    path.join(core.paths.REPO_ROOT, "packages", "extension"),
+  ]
+  return candidates.find((dir) => fs.existsSync(path.join(dir, "manifest.json"))) || candidates[0]
+}
+
+async function onboardingInfoSnapshot(options = {}) {
+  const state = await core.onboarding.readOnboardingState(database)
+  if (!state) return null
+  let classification = onboardingBoot?.classification ?? (state.status === "completed" ? "completed" : "in-progress")
+  if (state.status === "completed" && (classification === "new-install" || classification === "in-progress")) {
+    classification = "completed"
+  }
+  const replay = options.replay === true && state.status === "completed"
+  const mode = state.status === "in_progress" ? "auto" : replay ? "replay" : "none"
+  return {
+    state,
+    classification,
+    mode,
+    shouldShow: state.status === "in_progress",
+    replay,
+  }
+}
+
+async function onboardingSummary() {
+  const modelsState = await database.read((db) => core.providers.getModelSettingsState(db))
+  const report = await dictionaryReport()
+  const profile = await database.read((db) => core.repository.readProfile(db))
+  const providers = modelsState.providers
+  const defaultSelection = modelsState.defaultModel
+  const defaultProvider = defaultSelection
+    ? providers.find((provider) => provider.id === defaultSelection.providerId) || null
+    : null
+  let defaultKeyOk = false
+  let keyNeedsAttention = false
+  if (defaultProvider?.hasKey) {
+    try {
+      const key = await secretStore.get(defaultProvider.id)
+      defaultKeyOk = Boolean(key && key.trim())
+      if (!defaultKeyOk) keyNeedsAttention = true
+    } catch {
+      keyNeedsAttention = true
+    }
+  }
+  for (const provider of providers) {
+    if (keyNeedsAttention) break
+    if (!provider.enabled || !provider.hasKey) continue
+    try {
+      const key = await secretStore.get(provider.id)
+      if (!key || !key.trim()) keyNeedsAttention = true
+    } catch {
+      keyNeedsAttention = true
+    }
+  }
+  const configured = Boolean(defaultSelection && modelsState.defaultModelValid && defaultKeyOk)
+  const connected = configured && defaultProvider?.lastTestStatus === "success"
+  const readyBuiltins = (report.dictionaries || []).filter((card) => card.status === "ready")
+  const readyAdded = (report.added || []).filter((card) => card.status === "ready")
+  const entries =
+    readyBuiltins.reduce(
+      (sum, card) => sum + Number(card.id === "collocations" ? card.pairs || 0 : card.entries || 0),
+      0,
+    ) + readyAdded.reduce((sum, card) => sum + Number(card.entries || 0), 0)
+  const activity = pairingActivitySnapshot()
+  const seenMs = activity.lastSeenAt ? Date.parse(activity.lastSeenAt) : NaN
+  const failMs = activity.lastAuthFailureAt ? Date.parse(activity.lastAuthFailureAt) : NaN
+  const rejected = Number.isFinite(failMs) && (!Number.isFinite(seenMs) || failMs >= seenMs)
+  return {
+    ai: {
+      configured,
+      connected,
+      providerId: defaultProvider?.id ?? null,
+      providerName: defaultProvider?.name ?? null,
+      modelId: defaultSelection?.modelId ?? null,
+      label: configured && defaultProvider && defaultSelection ? `${defaultProvider.name} · ${defaultSelection.modelId}` : null,
+      keyNeedsAttention,
+    },
+    dictionary: {
+      available: Boolean(report.available),
+      addedCount: readyAdded.length,
+      added: readyAdded.map((card) => ({ id: card.id, name: card.name, entries: Number(card.entries || 0) })),
+      builtinCount: readyBuiltins.length,
+      entries,
+      primaryName: report.primaryName ?? null,
+    },
+    goal: { set: Boolean(profile.goal && profile.goal.trim()), updatedAt: profile.updatedAt || null },
+    extension: {
+      active: Boolean(activity.active) && !rejected,
+      rejected,
+      lastSeenAt: activity.lastSeenAt ?? null,
+      lastVersion: activity.lastVersion ?? null,
+    },
+    checkedAt: new Date().toISOString(),
+  }
+}
+
 async function restartBridgeForDictionary(nextPath, reason) {
   try {
     if (bridgeHandle) await bridgeHandle.close()
@@ -564,28 +665,37 @@ function registerIpc() {
     stateWaiter?.(rawState)
   })
 
-  ipcMain.handle("app:bootstrap", async () => ({
-    version: APP_VERSION,
-    electron: process.versions.electron,
-    node: process.versions.node,
-    dataDir: paths.dataDir,
-    dbPath: paths.dbPath,
-    dictionaryPath: activeDictionaryPath,
-    portConflict: bridgePortConflict,
-    secretStorageAvailable: secretStore.isAvailable(),
-    crashRecovery: crashRecoveryInfo,
-    autoStart: getAutoStartEnabled(),
-    trayAvailable: Boolean(tray),
-    packaged: app.isPackaged,
-    uiState: takePendingUiState(),
-    bridge: {
-      running: Boolean(bridgeHandle),
-      port: bridgeHandle?.port ?? null,
-      url: bridgeHandle?.url ?? null,
-      dictionaryAvailable: bridgeHandle?.dictionaryAvailable ?? false,
-      error: bridgeError,
-    },
-  }))
+  ipcMain.handle("app:bootstrap", async () => {
+    let onboarding = null
+    try {
+      onboarding = await onboardingInfoSnapshot()
+    } catch (error) {
+      logger?.warn("onboarding bootstrap snapshot failed", { error: error instanceof Error ? error.message : String(error) })
+    }
+    return {
+      version: APP_VERSION,
+      electron: process.versions.electron,
+      node: process.versions.node,
+      dataDir: paths.dataDir,
+      dbPath: paths.dbPath,
+      dictionaryPath: activeDictionaryPath,
+      portConflict: bridgePortConflict,
+      secretStorageAvailable: secretStore.isAvailable(),
+      crashRecovery: crashRecoveryInfo,
+      autoStart: getAutoStartEnabled(),
+      trayAvailable: Boolean(tray),
+      packaged: app.isPackaged,
+      uiState: takePendingUiState(),
+      bridge: {
+        running: Boolean(bridgeHandle),
+        port: bridgeHandle?.port ?? null,
+        url: bridgeHandle?.url ?? null,
+        dictionaryAvailable: bridgeHandle?.dictionaryAvailable ?? false,
+        error: bridgeError,
+      },
+      onboarding,
+    }
+  })
 
   ipcMain.handle("app:runtime-state", async () => ({ ok: true, ...runtimeState() }))
   ipcMain.handle("app:ack-crash-recovery", async () => {
@@ -1507,6 +1617,219 @@ function registerIpc() {
       return opError(error, "设置默认模型失败。")
     }
   })
+
+  // ---------------- Onboarding ----------------
+
+  ipcMain.handle("onboarding:get-state", async (_event, rawOptions) => {
+    const replay = Boolean(rawOptions && typeof rawOptions === "object" && rawOptions.replay === true)
+    try {
+      const snapshot = await onboardingInfoSnapshot({ replay })
+      if (!snapshot) return { ok: false, code: "NO_STATE", message: "无法读取首次向导状态。" }
+      const summary = await onboardingSummary()
+      return { ok: true, ...snapshot, summary }
+    } catch (error) {
+      logger.warn("onboarding get-state failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "STATE_READ_FAILED", message: "读取首次向导状态失败。" }
+    }
+  })
+
+  ipcMain.handle("onboarding:update", async (_event, patch) => {
+    try {
+      const result = await core.onboarding.updateOnboardingState(database, patch)
+      if (result.ok && result.state) {
+        logger.info("onboarding updated", {
+          status: result.state.status,
+          step: result.state.step,
+          skippedAi: result.state.skipped.ai,
+          skippedDictionary: result.state.skipped.dictionary,
+          hasProvider: Boolean(result.state.providerId),
+          unchanged: Boolean(result.unchanged),
+        })
+      } else {
+        logger.warn("onboarding update rejected", { code: result.code || "UNKNOWN" })
+      }
+      return result
+    } catch (error) {
+      logger.warn("onboarding update failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "UPDATE_FAILED", message: "保存向导进度失败。" }
+    }
+  })
+
+  ipcMain.handle("onboarding:complete", async () => {
+    const reason = "wizard"
+    try {
+      const result = await core.onboarding.completeOnboarding(database, reason)
+      logger.info("onboarding completed", {
+        ok: Boolean(result.ok),
+        reason,
+        alreadyCompleted: Boolean(result.alreadyCompleted),
+      })
+      return result
+    } catch (error) {
+      logger.warn("onboarding complete failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "COMPLETE_FAILED", message: "保存向导完成状态失败，请重试。" }
+    }
+  })
+
+  ipcMain.handle("onboarding:trial", async (_event, input) => {
+    const mode = input && typeof input === "object" && typeof input.mode === "string" ? input.mode : ""
+    try {
+      const dictionary = await buildLearningDictionary()
+      const result = await core.onboarding.runOnboardingTrial(
+        {
+          database,
+          dictionary,
+          generate: (prompt) =>
+            core.aiRuntime.generateWithDefaultModel(
+              { database, secretStore, sessionId: providerSessionId, logger },
+              prompt,
+            ),
+          logger,
+        },
+        input && typeof input === "object" ? input : {},
+      )
+      logger.info("onboarding trial", {
+        ok: result.ok,
+        mode,
+        source: result.ok ? result.source : null,
+        code: result.ok ? null : result.code,
+        ms: result.ms,
+      })
+      return result
+    } catch (error) {
+      logger.warn("onboarding trial failed", { mode, error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "TRIAL_FAILED", message: "试用失败，请稍后重试。" }
+    }
+  })
+
+  ipcMain.handle("onboarding:detect-browsers", async () => {
+    try {
+      const detected = core.browserDetect.detectBrowsers()
+      return { ...detected, extensionDir: resolveExtensionDir() }
+    } catch (error) {
+      logger.warn("browser detection failed", { error: error instanceof Error ? error.message : String(error) })
+      return {
+        ok: false,
+        code: "DETECT_FAILED",
+        message: "检测浏览器失败。",
+        browsers: [],
+        defaultBrowser: null,
+        extensionDir: resolveExtensionDir(),
+      }
+    }
+  })
+
+  ipcMain.handle("onboarding:open-extension-folder", async () => {
+    const dir = resolveExtensionDir()
+    if (!dir || !fs.existsSync(dir)) {
+      return { ok: false, code: "EXTENSION_MISSING", path: dir || "", message: "未找到随软件附带的扩展文件夹。" }
+    }
+    try {
+      const error = await shell.openPath(dir)
+      return error
+        ? { ok: false, code: "OPEN_FAILED", path: dir, message: "打开扩展文件夹失败，请手动打开下面的路径。" }
+        : { ok: true, path: dir }
+    } catch (error) {
+      logger.warn("open extension folder failed", { error: error instanceof Error ? error.message : String(error) })
+      return { ok: false, code: "OPEN_FAILED", path: dir, message: "打开扩展文件夹失败，请手动打开下面的路径。" }
+    }
+  })
+
+  ipcMain.handle("onboarding:open-extensions-page", async (_event, rawBrowserId) => {
+    const id = rawBrowserId === "edge" || rawBrowserId === "chrome" ? rawBrowserId : null
+    try {
+      const detected = core.browserDetect.detectBrowsers()
+      const target = id
+        ? detected.browsers.find((browser) => browser.id === id) || null
+        : detected.browsers.find((browser) => browser.isDefault) || detected.browsers[0] || null
+      if (!target) {
+        return {
+          ok: false,
+          code: "BROWSER_NOT_FOUND",
+          copied: false,
+          message: "未检测到该浏览器，请手动打开浏览器并在地址栏输入 edge://extensions 或 chrome://extensions。",
+          extensionsUrl: id ? core.browserDetect.extensionsUrlFor(id) : "",
+        }
+      }
+      try {
+        clipboard.writeText(target.extensionsUrl)
+      } catch (error) {
+        logger.warn("copy extensions url failed", {
+          browserId: target.id,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return {
+          ok: false,
+          code: "CLIPBOARD_FAILED",
+          copied: false,
+          browserId: target.id,
+          name: target.name,
+          extensionsUrl: target.extensionsUrl,
+          message: `复制扩展页地址失败，请手动在 ${target.name} 地址栏输入 ${target.extensionsUrl}。`,
+        }
+      }
+      // Chromium/Edge reject internal edge:// and chrome:// URLs passed on the command line
+      // (they just open a New Tab page). Launch the browser normally, copy the internal address,
+      // and tell the user to paste it into the address bar with Ctrl+L / Ctrl+V / Enter.
+      const launched = await new Promise((resolve) => {
+        let finished = false
+        const finish = (ok) => {
+          if (finished) return
+          finished = true
+          resolve(ok)
+        }
+        let child
+        try {
+          child = spawn(target.path, [], { detached: true, stdio: "ignore" })
+        } catch {
+          finish(false)
+          return
+        }
+        child.once("error", () => finish(false))
+        child.once("spawn", () => {
+          try {
+            child.unref()
+          } catch {
+            // ignore
+          }
+          finish(true)
+        })
+        const timer = setTimeout(() => finish(true), 1500)
+        if (typeof timer.unref === "function") timer.unref()
+      })
+      if (!launched) {
+        logger.warn("open browser failed", { browserId: target.id })
+        return {
+          ok: false,
+          code: "OPEN_FAILED",
+          copied: true,
+          browserId: target.id,
+          name: target.name,
+          extensionsUrl: target.extensionsUrl,
+          message: `已复制 ${target.extensionsUrl}，但未能打开 ${target.name}；请手动打开浏览器并在地址栏粘贴地址。`,
+        }
+      }
+      const message = `已复制 ${target.extensionsUrl} 并打开 ${target.name}：在地址栏按 Ctrl+L，再按 Ctrl+V 粘贴并回车。`
+      logger.info("extensions guide opened browser", { browserId: target.id, copied: true })
+      return {
+        ok: true,
+        browserId: target.id,
+        name: target.name,
+        extensionsUrl: target.extensionsUrl,
+        copied: true,
+        path: target.path,
+        message,
+      }
+    } catch (error) {
+      logger.warn("open extensions page failed", { error: error instanceof Error ? error.message : String(error) })
+      return {
+        ok: false,
+        code: "OPEN_FAILED",
+        copied: false,
+        message: "打开浏览器失败，请手动打开浏览器并在地址栏输入 edge://extensions 或 chrome://extensions。",
+      }
+    }
+  })
 }
 
 async function boot() {
@@ -1530,6 +1853,8 @@ async function boot() {
     loadCore("ai-runtime.ts"),
     loadCore("system-proxy.ts"),
     loadCore("learning.ts"),
+    loadCore("onboarding.ts"),
+    loadCore("browser-detect.ts"),
   ])
   const [
     pathsModule,
@@ -1551,6 +1876,8 @@ async function boot() {
     aiRuntimeModule,
     systemProxyModule,
     learningModule,
+    onboardingModule,
+    browserDetectModule,
   ] = modules
 
   paths = pathsModule.ensureAppPaths()
@@ -1585,6 +1912,9 @@ async function boot() {
   sessionMarkerPath = path.join(paths.dataDir, "running.lock")
   writeSessionMarker()
 
+  // Record whether the local database already existed before this boot so upgraded installs are
+  // never interrupted by the first-run wizard.
+  const dbExistedBeforeBoot = fs.existsSync(paths.dbPath)
   database = new dbModule.LocalDatabase(paths.dbPath)
   const secretFile = path.join(paths.dataDir, "secrets", "ai-keys.json")
   const secretCrypto = {
@@ -1646,6 +1976,35 @@ async function boot() {
     if (reconciled > 0) logger.info("provider key status reconciled", { changed: reconciled })
   } catch (error) {
     logger.warn("provider key reconciliation failed", { error: error instanceof Error ? error.message : String(error) })
+  }
+
+  // Classify this boot for first-run onboarding. Only consult the legacy OpenCode data when no
+  // valid onboarding state exists yet (avoids reading a large legacy DB on every later boot).
+  try {
+    const existingOnboarding = await onboardingModule.readOnboardingState(database)
+    let legacyAvailable = false
+    if (!existingOnboarding) {
+      try {
+        legacyAvailable = Boolean(legacyModule.detectLegacy(pathsModule.resolveLegacyDataPath()).available)
+      } catch {
+        legacyAvailable = false
+      }
+    }
+    onboardingBoot = await onboardingModule.classifyAndInitOnboarding(database, {
+      dbExistedBeforeBoot,
+      legacyAvailable,
+      logger,
+    })
+    logger.info("onboarding classified", {
+      classification: onboardingBoot.classification,
+      status: onboardingBoot.state.status,
+      step: onboardingBoot.state.step,
+      mode: onboardingBoot.mode,
+      repaired: Boolean(onboardingBoot.repaired),
+    })
+  } catch (error) {
+    onboardingBoot = null
+    logger.error("onboarding classification failed", { error: error instanceof Error ? error.message : String(error) })
   }
 
   // Speech helper is started lazily on first use (or when Learning opens) and exits when idle.
@@ -1732,6 +2091,8 @@ async function boot() {
     aiRuntime: aiRuntimeModule,
     bridgeRuntime: bridgeModule,
     learning: learningModule,
+    onboarding: onboardingModule,
+    browserDetect: browserDetectModule,
   }
 
   registerIpc()

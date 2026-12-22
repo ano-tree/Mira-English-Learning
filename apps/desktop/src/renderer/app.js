@@ -1,4 +1,7 @@
+import { createOnboarding } from "./onboarding.js"
+
 const api = window.englishLearning
+let onboarding = null
 
 const BASE_FORM_HINT_RE = /^已按原形\s+.+?\s+查询[。.]?$/
 const SEARCH_DEBOUNCE_MS = 180
@@ -72,6 +75,7 @@ const state = {
     draftNewModel: { modelId: "", tags: "" },
     editDraft: { modelId: "", tags: "" },
   },
+  onboardingBoot: null,
   learning: {
     loaded: false,
     loading: false,
@@ -2576,6 +2580,9 @@ function serializeWindowState() {
     learningSession: serializeLearningSession(),
     settingsTab: activeSettingsTab,
     modelProviderId: state.modelUi.selectedProviderId || null,
+    onboardingReplay: onboarding?.isReplay() || false,
+    onboardingReturn: onboarding?.returnTarget() || "history",
+    onboardingView: onboarding?.currentView() || "step",
   }
 }
 
@@ -2601,13 +2608,16 @@ function applyRestoredUiState(raw) {
   if (typeof raw.dictSelectedId === "string") state.dictUi.selectedId = raw.dictSelectedId
   if (["cards", "practice", "mistakes"].includes(raw.learningTab)) state.learning.tab = raw.learningTab
   if (typeof raw.modelProviderId === "string") state.modelUi.selectedProviderId = raw.modelProviderId
-  const page = ["history", "learning", "goal", "dictionary", "pairing", "settings"].includes(raw.page)
+  const page = ["history", "learning", "goal", "dictionary", "pairing", "settings", "onboarding"].includes(raw.page)
     ? raw.page
     : "history"
   return {
     page,
     scrollTop: Math.max(0, Number(raw.pageScrollTop) || 0),
-    settingsTab: ["models", "data", "about"].includes(raw.settingsTab) ? raw.settingsTab : "models",
+    settingsTab: ["models", "data", "guide", "about"].includes(raw.settingsTab) ? raw.settingsTab : "models",
+    onboardingReplay: Boolean(raw.onboardingReplay),
+    onboardingReturn: ["history", "settings", "goal"].includes(raw.onboardingReturn) ? raw.onboardingReturn : "history",
+    onboardingView: raw.onboardingView === "extension" ? "extension" : "step",
   }
 }
 
@@ -2638,7 +2648,9 @@ function showPage(page) {
     setStatusText($("#proxy-action-status"), "", "")
   }
   if (state.currentPage === "settings" && page !== "settings") maskProviderKeyInput()
+  if (state.currentPage === "onboarding" && page !== "onboarding") onboarding?.onLeave()
   state.currentPage = page
+  document.body.classList.toggle("is-onboarding", page === "onboarding")
   for (const button of $$(".el-nav-item")) {
     button.classList.toggle("is-active", button.dataset.page === page)
   }
@@ -2646,6 +2658,7 @@ function showPage(page) {
   for (const section of $$(".el-pages .page")) {
     section.classList.toggle("is-active", section.dataset.page === page)
   }
+  if (page === "onboarding") onboarding?.onShowPage()
   if (page === "history") {
     refreshHistory({ silent: Boolean(state.historyLoaded && !state.historyError), reason: "page" })
   }
@@ -2660,7 +2673,14 @@ function showPage(page) {
     refreshLegacyDetect()
     refreshModels()
   }
+  onboarding?.onPageChanged(page)
   syncPolling()
+}
+
+function openSettingsTab(name) {
+  showPage("settings")
+  const tab = $(`.el-settings-tab[data-settings-tab="${name}"]`)
+  if (tab instanceof HTMLElement) tab.click()
 }
 
 function stopPolling() {
@@ -2797,6 +2817,7 @@ function wireEvents() {
         refreshBackups()
         refreshAutoStart()
       }
+      if (name === "guide") onboarding?.refreshGuide()
       if (name !== "models") maskProviderKeyInput()
     })
   }
@@ -4625,6 +4646,19 @@ async function boot() {
     document.body.innerHTML = `<main style="padding:40px;font-family:sans-serif">应用初始化失败：preload 接口不可用。</main>`
     return
   }
+  document.body.classList.add("el-booting")
+  onboarding = createOnboarding({
+    api,
+    state,
+    $,
+    escapeHtml,
+    renderMarkdown,
+    formatNumber,
+    toast,
+    showPage,
+    openSettingsTab,
+  })
+  onboarding.wire()
   initAutoHideScrollbars()
   wireEvents()
   wireLearning()
@@ -4652,6 +4686,8 @@ async function boot() {
 
   const bootstrap = await api.bootstrap()
   state.bootstrap = bootstrap
+  state.onboardingBoot = bootstrap.onboarding || null
+  onboarding.setBootstrap(bootstrap.onboarding)
   const versionText = `v${bootstrap.version}`
   for (const selector of ["#app-version", "#about-version"]) {
     const el = $(selector)
@@ -4723,12 +4759,37 @@ async function boot() {
       // ignore
     }
   }
-  if (restored) {
-    if (restored.page !== "history") showPage(restored.page)
-    if (restored.page === "settings" && restored.settingsTab !== "models") {
-      $(`.el-settings-tab[data-settings-tab="${restored.settingsTab}"]`)?.click()
+  const obInfo = bootstrap.onboarding || null
+  const obStatus = obInfo?.state?.status
+  let openedOnboarding = false
+  if (restored && restored.page === "onboarding" && obStatus === "in_progress") {
+    await onboarding.open({
+      replay: false,
+      returnTarget: restored.onboardingReturn || "history",
+      view: restored.onboardingView === "extension" ? "extension" : "step",
+    })
+    openedOnboarding = true
+  } else if (restored && restored.page === "onboarding" && obStatus === "completed" && restored.onboardingReplay) {
+    await onboarding.open({
+      replay: true,
+      returnTarget: restored.onboardingReturn || "settings",
+      view: restored.onboardingView === "extension" ? "extension" : "step",
+    })
+    openedOnboarding = true
+  } else if (!restored && obStatus === "in_progress") {
+    await onboarding.open({ replay: false, returnTarget: "history", view: "step" })
+    openedOnboarding = true
+  }
+  if (!openedOnboarding && restored) {
+    if (restored.page === "onboarding") {
+      showPage("history")
+    } else {
+      if (restored.page !== "history") showPage(restored.page)
+      if (restored.page === "settings" && restored.settingsTab !== "models") {
+        $(`.el-settings-tab[data-settings-tab="${restored.settingsTab}"]`)?.click()
+      }
     }
-    if (restored.scrollTop > 0) {
+    if (restored.scrollTop > 0 && restored.page !== "onboarding") {
       const pageEl = $(`.el-pages .page[data-page="${restored.page}"]`)
       if (pageEl) {
         requestAnimationFrame(() => {
@@ -4737,10 +4798,13 @@ async function boot() {
       }
     }
   }
+  onboarding.onPageChanged(state.currentPage)
+  document.body.classList.remove("el-booting")
   syncPolling()
 }
 
 boot().catch((error) => {
   console.error(error)
+  document.body.classList.remove("el-booting")
   toast("启动界面时出错，请查看日志")
 })

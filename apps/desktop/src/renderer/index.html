@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="styles/b2.css" />
     <link rel="stylesheet" href="styles/app.css" />
     <link rel="stylesheet" href="styles/learning.css" />
+    <link rel="stylesheet" href="styles/onboarding.css" />
   </head>
   <body class="tpl-b2 el-app">
     <div class="app el-app-shell">
@@ -84,7 +85,7 @@
         <div class="el-side-spacer"></div>
 
         <div class="el-side-foot">
-          <span class="el-version" id="app-version">v1.00.1</span>
+          <span class="el-version" id="app-version">v1.01.0</span>
           <button class="el-settings-link" type="button" data-page="settings">
             <span class="icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -353,6 +354,7 @@
                 <nav class="el-settings-nav" aria-label="设置目录">
                   <button class="el-settings-tab is-active" type="button" data-settings-tab="models">模型设置</button>
                   <button class="el-settings-tab" type="button" data-settings-tab="data">数据</button>
+                  <button class="el-settings-tab" type="button" data-settings-tab="guide">使用向导</button>
                   <button class="el-settings-tab" type="button" data-settings-tab="about">关于</button>
                 </nav>
                 <div class="el-settings-content">
@@ -405,6 +407,11 @@
                       <p class="el-import-status" id="backup-status" role="status"></p>
                     </div>
                   </section>
+                  <section class="el-settings-panel" data-settings-panel="guide">
+                    <div id="guide-panel" class="ob-guide-panel" aria-live="polite">
+                      <div class="ob-guide-loading">正在读取使用向导…</div>
+                    </div>
+                  </section>
                   <section class="el-settings-panel" data-settings-panel="about">
                     <div class="el-panel">
                       <h3>Mira <span class="el-soft" id="about-version"></span></h3>
@@ -415,9 +422,38 @@
                 </div>
               </div>
             </section>
+
+            <!-- ONBOARDING -->
+            <section class="page el-onboarding-page" id="page-onboarding" data-page="onboarding" role="tabpanel" aria-label="首次使用向导">
+              <div class="ob-shell">
+                <header class="ob-top">
+                  <div class="ob-brand">
+                    <span class="el-brand-mark" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3.5 5.5c2.8-.7 5.6-.3 8.5 1.3 2.9-1.6 5.7-2 8.5-1.3v12.2c-2.8-.6-5.6-.2-8.5 1.3-2.9-1.5-5.7-1.9-8.5-1.3z" />
+                        <path d="M12 6.8v12.2" />
+                      </svg>
+                    </span>
+                    <div>
+                      <div class="el-brand-kicker">Quiet Folio</div>
+                      <div class="el-brand-name">Mira</div>
+                    </div>
+                  </div>
+                  <div class="ob-top-right">
+                    <div class="ob-progress" id="ob-progress" aria-label="向导步骤"></div>
+                    <button class="btn subtle ob-exit-btn" id="ob-exit-btn" type="button" data-ob-action="exit">稍后继续</button>
+                  </div>
+                </header>
+                <div class="ob-body" id="ob-body" aria-live="polite"></div>
+              </div>
+            </section>
           </div>
         </div>
       </main>
+    </div>
+    <div class="ob-return-bar" id="ob-return-bar" hidden>
+      <span>首次设置向导尚未完成</span>
+      <button class="btn primary" id="ob-return-btn" type="button">继续向导</button>
     </div>
     <div class="el-toast" id="toast" role="status" aria-live="polite" hidden></div>
     <div class="el-context-menu" id="history-context-menu" role="menu" aria-label="单词记录操作" hidden>

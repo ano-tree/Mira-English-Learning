@@ -70,4 +70,11 @@ contextBridge.exposeInMainWorld("englishLearning", {
   modelsUpdate: (id, patch) => ipcRenderer.invoke("models:update", id, patch),
   modelsDelete: (id) => ipcRenderer.invoke("models:delete", id),
   setDefaultModel: (selection) => ipcRenderer.invoke("settings:default-model", selection),
+  onboardingGetState: (options) => ipcRenderer.invoke("onboarding:get-state", options),
+  onboardingUpdate: (patch) => ipcRenderer.invoke("onboarding:update", patch),
+  onboardingComplete: (payload) => ipcRenderer.invoke("onboarding:complete", payload),
+  onboardingTrial: (input) => ipcRenderer.invoke("onboarding:trial", input),
+  onboardingDetectBrowsers: () => ipcRenderer.invoke("onboarding:detect-browsers"),
+  onboardingOpenExtensionFolder: () => ipcRenderer.invoke("onboarding:open-extension-folder"),
+  onboardingOpenExtensionsPage: (browserId) => ipcRenderer.invoke("onboarding:open-extensions-page", browserId),
 })

@@ -124,6 +124,29 @@ async function main() {
     const source = path.join(REPO, name)
     if (fs.existsSync(source)) fs.copyFileSync(source, path.join(appRoot, name))
   }
+  // Bundle the unpacked browser extension (runtime files only, whitelist) inside resources/app/extension.
+  // Never copy user configs, tokens, keys or development artifacts.
+  const extensionSource = path.join(REPO, "packages", "extension")
+  const extensionDest = path.join(appRoot, "extension")
+  const extensionFiles = []
+  const extensionWhitelist = ["manifest.json", "background.js", "content.js", "options.css", "options.html", "options.js"]
+  const extensionIconNames = ["icon16.png", "icon48.png", "icon128.png"]
+  if (fs.existsSync(path.join(extensionSource, "manifest.json"))) {
+    fs.mkdirSync(path.join(extensionDest, "icons"), { recursive: true })
+    for (const name of extensionWhitelist) {
+      const source = path.join(extensionSource, name)
+      if (!fs.existsSync(source)) continue
+      fs.copyFileSync(source, path.join(extensionDest, name))
+      extensionFiles.push(name)
+    }
+    for (const name of extensionIconNames) {
+      const source = path.join(extensionSource, "icons", name)
+      if (!fs.existsSync(source)) continue
+      fs.copyFileSync(source, path.join(extensionDest, "icons", name))
+      extensionFiles.push(`icons/${name}`)
+    }
+  }
+  const extensionIncluded = extensionFiles.includes("manifest.json")
   writeFile(
     path.join(appRoot, "package.json"),
     JSON.stringify(
@@ -239,6 +262,8 @@ async function main() {
     exePath: exeTarget,
     dictionaryIncluded,
     pythonDepsIncluded,
+    extensionIncluded,
+    extensionFiles,
     installerBuilt,
     setupExePath: installerBuilt ? setupExePath : null,
     setupExeBytes: installerBuilt && fs.existsSync(setupExePath) ? fs.statSync(setupExePath).size : 0,
